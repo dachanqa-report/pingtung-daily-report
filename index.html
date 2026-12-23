@@ -136,8 +136,8 @@ details.raw summary{cursor:pointer;color:var(--accent)}
 
   <div class="panel" id="physicalPanel">
     <b>上傳物理分析計算數據</b>
-    <p>上傳粗細度、含粉率、堅牢度手抄記錄圖片，依 Feed NIR Draft to Excel v3 規則辨識。篩重 ÷（總重－袋重）×100，取小數兩位；堅牢度直接讀取百分比。請先匯入同日 NIR Excel，再核對品名、日期、品管編號與計算結果。</p>
-    <div class="ai-row"><label>選擇手抄圖片 <input type="file" id="physicalFile" accept="image/*" multiple></label><button class="primary" id="physicalGo" disabled>辨識物理分析圖片</button><button id="physicalAdd">手動新增一列</button></div>
+    <p>上傳粗細度、含粉率、堅牢度手抄記錄圖片，依 Feed NIR Draft to Excel v3 規則辨識。篩重 ÷（總重－袋重）×100，取小數兩位；堅牢度直接讀取百分比。請先匯入同日 NIR Excel，再核對品名、日期、品管編號與計算結果。服務忙碌時最多自動重試兩次，圖片會保留。</p>
+    <div class="ai-row"><label>選擇手抄圖片 <input type="file" id="physicalFile" accept="image/*" multiple></label><button class="primary" id="physicalGo" disabled>辨識物理分析圖片</button><button id="physicalCancel" disabled>取消辨識</button><button id="physicalAdd">手動新增一列</button></div>
     <p class="status" id="physicalMsg" role="status">確認 AI 服務設定中；未啟用時仍可手動輸入原始重量。</p>
     <div class="thumbs" id="physicalThumbs"></div>
     <div class="ai-row"><label>記錄日期 <input type="date" id="physicalDate"></label><label class="chk"><input type="checkbox" id="physicalConfirm">已核對圖片、日期與品項；不清楚的數字已更正</label></div>
@@ -177,7 +177,7 @@ details.raw summary{cursor:pointer;color:var(--accent)}
     <p>上傳 NIR 分析儀的結果畫面照片、列印單或截圖，AI 會讀出各樣品的水分、粗蛋白、脂肪等數值，比對產品代號後填入下方欄位。填入前會先列出讓你確認。</p>
     <div class="ai-row">
       <input type="file" id="aiFile" accept="image/*" multiple>
-      <button class="primary" id="aiGo" disabled>開始辨識</button>
+      <button class="primary" id="aiGo" disabled>開始辨識</button><button id="aiCancel" disabled>取消辨識</button>
             <span class="status" id="aiMsg"></span>
     </div>
     <div class="thumbs" id="aiThumbs"></div>
@@ -985,7 +985,7 @@ async function loadGeminiModels(force=false){
   const key=browserApiKey;if(!key)throw Error('請先填入並套用 Gemini API Key');
   if(!force&&modelsForKey===key&&availableGeminiModels.length)return availableGeminiModels;
   if(modelLoad?.key===key)return modelLoad.promise;
-  const controller=new AbortController();geminiRequests.add(controller);const timer=setTimeout(()=>controller.abort(),60000);
+  const controller=new AbortController();geminiRequests.add(controller);updateGeminiCancel();const timer=setTimeout(()=>controller.abort(),60000);
   const promise=(async()=>{
     const all=[],seen=new Set();let pageToken='';
     try{
@@ -1007,7 +1007,7 @@ async function loadGeminiModels(force=false){
       if(e?.name==='AbortError')throw Error('模型清單讀取已取消或超時，請重新讀取');
       if(e instanceof TypeError)throw Error('無法讀取 Gemini 模型清單，請檢查網路或金鑰網站來源限制');
       throw e;
-    }finally{clearTimeout(timer);geminiRequests.delete(controller);if(modelLoad?.controller===controller)modelLoad=null}
+    }finally{clearTimeout(timer);geminiRequests.delete(controller);updateGeminiCancel();if(modelLoad?.controller===controller)modelLoad=null}
   })();
   modelLoad={key,promise,controller};return promise;
 }
@@ -1039,7 +1039,7 @@ function updateAiSettings(){
   $('#aiGo').disabled=aiRunning||!aiReady()||!aiFiles.length;
   updatePhysicalService();
 }
-function stopGeminiRequests(){for(const controller of geminiRequests)controller.abort();geminiRequests.clear()}
+function stopGeminiRequests(){for(const controller of geminiRequests)controller.abort();geminiRequests.clear();updateGeminiCancel()}
 function setBrowserApiKey(){
   const input=$('#geminiKey'),key=String(input.value||'').trim();
   if(!/^[A-Za-z0-9_-]{20,200}$/.test(key)){input.value='';throw Error('請貼上完整 Gemini API Key，不要包含空格或引號')}
@@ -1050,26 +1050,57 @@ $('#geminiKey').addEventListener('input',()=>{$('#geminiKeyClear').disabled=!bro
 $('#geminiKeyClear').onclick=()=>{stopGeminiRequests();browserApiKey='';resetGeminiModels();$('#geminiKey').value='';updateAiSettings()};
 window.addEventListener('pagehide',()=>{stopGeminiRequests();browserApiKey='';resetGeminiModels();$('#geminiKey').value=''});
 window.addEventListener('pageshow',()=>{updateAiSettings()});
+// Bounded retry only for explicit transient server responses. Never retry invalid keys or quota errors.
+function waitGeminiRetry(ms,signal){return new Promise((resolve,reject)=>{
+  const abort=()=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);reject(Object.assign(new Error('cancelled'),{name:'AbortError'}))};
+  const timer=setTimeout(()=>{signal?.removeEventListener('abort',abort);resolve()},ms);
+  if(signal?.aborted){abort();return}signal?.addEventListener('abort',abort,{once:true});
+})}
+function updateGeminiCancel(){for(const id of ['#physicalCancel','#aiCancel'])$(id).disabled=!geminiRequests.size}
+function geminiRetryNotice(message){
+  $('#geminiKeyStatus').textContent=message;
+  if(typeof physicalRunning!=='undefined'&&physicalRunning)$('#physicalMsg').textContent=message;
+  if(aiRunning)$('#aiMsg').textContent=message;
+}
+async function fetchGeminiWithRetry(url,options){
+  for(let attempt=0;attempt<3;attempt++){
+    if(options.signal?.aborted)throw Object.assign(new Error('cancelled'),{name:'AbortError'});
+    const response=await fetch(url,options);
+    if(response.ok||![502,503,504].includes(response.status)||attempt===2)return response;
+    const header=response.headers?.get('Retry-After');
+    let requested=header==null?0:Number(header)*1000;
+    if(header!=null&&!Number.isFinite(requested))requested=Date.parse(header)-Date.now();
+    if(requested>10000)return response; // Do not retry earlier than a long server-specified wait.
+    const delay=Math.max(2000*2**attempt+Math.floor(Math.random()*500),Number.isFinite(requested)?requested:0);
+    geminiRetryNotice(`Gemini 暫時忙碌（HTTP ${response.status}），約 ${Math.ceil(delay/1000)} 秒後自動重試 ${attempt+1}/2；圖片會保留，可按「取消辨識」。`);
+    if(response.body){try{await response.body.cancel()}catch(e){}}
+    await waitGeminiRetry(delay,options.signal);
+  }
+}
+$('#physicalCancel').onclick=stopGeminiRequests;
+$('#aiCancel').onclick=stopGeminiRequests;
+
 function geminiHttpError(status){
-  return Error(({400:'金鑰無效或請求格式不符，請核對 Gemini API Key 與模型設定',401:'金鑰驗證失敗；新建立的金鑰請稍候再試',403:'金鑰沒有使用權限，請檢查 API 與網站來源限制',404:'此模型目前不可用，請按「重新讀取模型」再從下拉選單選擇',429:'已達 API 額度或速率限制，請稍後再試或檢查 Google AI Studio 額度'}[status])||`Gemini 服務暫時無法使用（HTTP ${status}），請稍後再試`);
+  return Error(({400:'金鑰無效或請求格式不符，請核對 Gemini API Key 與模型設定',401:'金鑰驗證失敗；新建立的金鑰請稍候再試',403:'金鑰沒有使用權限，請檢查 API 與網站來源限制',404:'此模型目前不可用，請按「重新讀取模型」再從下拉選單選擇',429:'已達 API 額度或速率限制，請稍後再試或檢查 Google AI Studio 額度',503:'Gemini 模型暫時忙碌（HTTP 503）。可稍後再試，或在上方改選另一個模型；圖片已保留，無須重新上傳'}[status])||`Gemini 服務暫時無法使用（HTTP ${status}），請稍後再試`);
 }
 async function geminiRequest(prompt,images,metadataOnly=false){
   const key=browserApiKey;if(!key)throw Error('請先填入並套用 Gemini API Key');
   if(metadataOnly){await loadGeminiModels(true);return true}
   const model=await selectedGeminiModel();if(key!==browserApiKey)throw Error('金鑰已變更，請重新辨識');
-  const controller=new AbortController();geminiRequests.add(controller);
+  const controller=new AbortController();geminiRequests.add(controller);updateGeminiCancel();
   const timer=setTimeout(()=>controller.abort(),60000);
   try{
     const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent';
     const options={method:'POST',headers:{'x-goog-api-key':key},signal:controller.signal,credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin',cache:'no-store'};
     options.headers['Content-Type']='application/json';options.body=JSON.stringify({contents:[{parts:[{text:prompt},...images.map(im=>({inline_data:{mime_type:im.mime,data:im.data}}))]}],generationConfig:{responseMimeType:'application/json',temperature:0}});
-    const response=await fetch(url,options);
+    const response=await fetchGeminiWithRetry(url,options);
     if(!response.ok)throw geminiHttpError(response.status);
     const body=await response.json();
     const candidate=body.candidates?.[0];
     if(candidate?.finishReason&&candidate.finishReason!=='STOP')throw Error('AI 回應未完整完成，請減少圖片張數或換清楚圖片後再試');
     const text=(candidate?.content?.parts||[]).filter(p=>typeof p.text==='string'&&!p.thought).map(p=>p.text).join('');
     if(!text)throw Error('Gemini 未回傳辨識數據，請換清楚圖片後再試');
+    $('#geminiKeyStatus').textContent='Gemini 已回傳辨識結果，請核對下方數據後再套用。';
     return text;
   }catch(e){
     // Do not render remote error bodies, request headers or key material in the page.

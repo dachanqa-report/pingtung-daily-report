@@ -42,5 +42,19 @@ let count=0;function test(n,f){f();count++;console.log('PASS:',n)}
  ctx.fetch=async(url,options)=>new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Object.assign(new Error('aborted'),{name:'AbortError'}))));
  const pending=run("geminiRequest('p',[])");await new Promise(r=>setImmediate(r));$('#geminiKeyClear').onclick();await assert.rejects(pending,/取消/);console.log('PASS: clearing key cancels generation request');count++;
  $('#geminiKey').value=secret;run('setBrowserApiKey()');const listing=run('loadGeminiModels()');$('#geminiKeyClear').onclick();await assert.rejects(listing,/取消/);test('cancelled discovery does not restore cleared models',()=>assert.equal(run('availableGeminiModels.length'),0));
+
+ // Simulate the reported 503 response; do not contact Google or spend API quota.
+ run('const actualRetryWait=waitGeminiRetry;let retryDelays=[];waitGeminiRetry=async ms=>{retryDelays.push(ms)};');
+ let attempts=0;ctx.fetch=async()=>({ok:++attempts===3,status:attempts===3?200:503});
+ const retryResponse=await run("fetchGeminiWithRetry('https://generativelanguage.googleapis.com/v1beta/models/test:generateContent',{signal:new AbortController().signal})");
+ test('503 retries twice then returns successful response',()=>{assert.equal(attempts,3);assert.equal(retryResponse.ok,true)});
+ test('retry backoff increases and is bounded',()=>{const delays=run('retryDelays');assert.ok(delays[0]>=2000&&delays[0]<2500);assert.ok(delays[1]>=4000&&delays[1]<4500)});
+ attempts=0;ctx.fetch=async()=>{attempts++;return {ok:false,status:503}};
+ const failedResponse=await run("fetchGeminiWithRetry('https://generativelanguage.googleapis.com/test',{signal:new AbortController().signal})");
+ test('persistent 503 stops after three total attempts',()=>{assert.equal(attempts,3);assert.equal(failedResponse.status,503)});
+ for(const status of [400,401,403,404,429]){attempts=0;ctx.fetch=async()=>{attempts++;return {ok:false,status}};await run("fetchGeminiWithRetry('https://generativelanguage.googleapis.com/test',{signal:new AbortController().signal})");test('does not retry HTTP '+status,()=>assert.equal(attempts,1))}
+ attempts=0;ctx.fetch=async()=>{attempts++;return {ok:false,status:503,headers:{get:()=> '120'}}};await run("fetchGeminiWithRetry('https://generativelanguage.googleapis.com/test',{signal:new AbortController().signal})");
+ test('does not retry before long Retry-After interval',()=>assert.equal(attempts,1));
+ run('waitGeminiRetry=actualRetryWait;this.waitAbort=new AbortController()');const waitPending=run('waitGeminiRetry(5000,waitAbort.signal)');run('waitAbort.abort()');await assert.rejects(waitPending,e=>e.name==='AbortError');test('cancel interrupts retry delay immediately',()=>true);
  console.log(count+' key and model tests passed');
 })().catch(e=>{console.error(e);process.exitCode=1});
