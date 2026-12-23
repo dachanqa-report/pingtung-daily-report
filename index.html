@@ -112,7 +112,8 @@ details.raw summary{cursor:pointer;color:var(--accent)}
     <div><small>本日品質指數</small><strong id="idxDay">–</strong><small id="idxDayN"></small></div>
     <div><small>本月累計</small><strong id="idxMon">–</strong><small id="idxMonN"></small></div>
   </div>
-  <div class="btns"><button class="primary" id="save">儲存本日</button><button id="export">匯出 Excel</button></div>
+  <div class="btns"><button class="primary" id="save">儲存本日</button><button class="primary" id="saveData">一鍵存data資料庫</button><button id="export">匯出 Excel</button></div>
+  <div class="status" id="dataSaveStatus" role="status" aria-live="polite" style="flex-basis:100%">將目前所選日期的日報與物性數據存入本月 data 分頁；同日重按會更新，不會重複新增。</div>
 </div></div>
 
 <div class="wrap">
@@ -452,19 +453,48 @@ function loadDate(date){
   if($('#nirDate'))$('#nirDate').textContent=date.slice(5).replace('-','/');
   resetPhysicalConfirm();if(physicalRows.length)showPhysicalRows();
 }
-$('#save').onclick=async()=>{
-  cur.updated=new Date().toISOString();
-  const body=JSON.parse(JSON.stringify(cur));
-  if(!BACKEND){days[curDate]=body;try{localStorage.setItem(LS+':all',JSON.stringify(days))}catch(e){}clearDraft(curDate);dirty=false;toast('預覽模式：只存在這台裝置');refreshSummary();renderDates();return}
-  $('#save').disabled=true;$('#save').textContent='儲存中…';
+let savingDay=false;
+async function saveCurrentDay(toData=false){
+  if(savingDay)return;
+  const date=curDate,original=JSON.stringify(cur),body=JSON.parse(original);
+  body.date=date;body.updated=new Date().toISOString();
+  const status=$('#dataSaveStatus'),btn=$('#saveData');
+  if(!BACKEND&&toData){status.textContent='未連線 Google 試算表，無法寫入 data 資料庫。';return}
+  savingDay=true;$('#save').disabled=true;btn.disabled=true;
+  $('#save').textContent='儲存中…';btn.textContent=toData?'寫入data中…':'一鍵存data資料庫';
+  let daySaved=false;
   try{
-    const t=tableRows(cur);
-    await gs('saveDay',curDate,JSON.stringify(body),t.header,t.rows,dayIndex(cur),dataPayload(curDate.slice(0,7),{...days,[curDate]:body}));
-    days[curDate]=body;clearDraft(curDate);dirty=false;toast('已儲存到 Google 試算表（含本月 data 分頁）：'+curDate);
-  }catch(e){toast('儲存失敗：'+(e?.message||e))}
-  finally{$('#save').disabled=false}
-  refreshSummary();renderDates();
-};
+    if(BACKEND){
+      const t=tableRows(body),idx=dayIndex(body);
+      // 先讀取其他裝置最近儲存的日期，避免以本頁舊快取重建月資料。
+      const list=await gs('listDays');
+      if(!Array.isArray(list))throw Error('無法讀取既有日報，已停止寫入');
+      const latest={};
+      for(const json of list){const d=JSON.parse(json);if(!d||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!d.entries)throw Error('既有日報格式異常，已停止寫入');latest[d.date]=d}
+      const merged={...latest,[date]:body},payload=dataPayload(date.slice(0,7),merged);
+      await gs('saveDay',date,JSON.stringify(body),t.header,t.rows,idx,payload);
+      daySaved=true;days=merged;
+      // 明確呼叫既有 saveData API，確保舊版 saveDay 後端亦寫入月 data 分頁。
+      if(toData)await gs('saveData',payload);
+      status.textContent=toData?`已將 ${date} 日報寫入 ${JSON.parse(payload).name}，本月其他日期已保留。`:`已儲存 ${date} 日報。`;
+      $('#store').textContent=`Google 試算表 · ${Object.keys(days).length} 天`;
+    }else{
+      days[date]=body;localStorage.setItem(LS+':all',JSON.stringify(days));
+      status.textContent='預覽模式：只存在這台裝置';
+    }
+    // 等待期間切換日期或繼續編輯時，保留尚未儲存的草稿。
+    if(curDate===date&&JSON.stringify(cur)===original){cur=body;clearDraft(date);dirty=false}
+    toast(status.textContent);
+  }catch(e){
+    status.textContent=(daySaved&&toData?'日報已儲存，但 data 寫入失敗，請重按「一鍵存data資料庫」：':'儲存失敗：')+(e?.message||e);
+    toast(status.textContent);
+  }finally{
+    savingDay=false;$('#save').disabled=false;btn.disabled=false;btn.textContent='一鍵存data資料庫';
+    refreshSummary();renderDates();
+  }
+}
+$('#save').onclick=()=>saveCurrentDay();
+$('#saveData').onclick=()=>saveCurrentDay(true);
 
 // ---------- table rows (export + 明細 sheet) ----------
 function tableRows(day){
