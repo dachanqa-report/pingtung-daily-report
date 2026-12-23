@@ -40,7 +40,7 @@
 
 頁面最上方提供「AI 辨識設定」：輸入自己的 Gemini API Key，按「套用金鑰」，再按「測試連線」或上傳圖片開始辨識。金鑰欄位使用 password 遮蔽；套用後清空輸入欄，只保留在此頁面的記憶體，沒有寫入 localStorage、sessionStorage、日報或 Google 試算表，離開或重新整理頁面即清除。
 
-本次金鑰模式由瀏覽器直接呼叫 Google Gemini（x-goog-api-key header），不經 Apps Script；圖片辨識使用該金鑰的 API 額度。連線測試只查詢模型資訊，不傳送圖片。金鑰不放在 URL 或請求內文，頁面不顯示 Google 回傳的完整錯誤內文；清除金鑰會取消未完成的請求。預設模型 gemini-2.5-flash 可自行調整。
+本次金鑰模式由瀏覽器直接呼叫 Google Gemini（x-goog-api-key header），不經 Apps Script；圖片辨識使用該金鑰的 API 額度。連線測試只讀取模型清單，不傳送圖片。金鑰不放在 URL 或請求內文，頁面不顯示 Google 回傳的完整錯誤內文；清除金鑰會取消未完成的請求。套用金鑰後呼叫 Google models 清單 API，讀取並分頁合併支援 generateContent 的 Gemini 候選模型，排除語音、嵌入、圖片生成等用途模型；選擇清單內的穩定 Flash 優先，不再硬編碼預設模型名稱。下拉選單可自行切換；「重新讀取模型」可更新可用清單，辨識前會確認選項存在。清單可見不代表額度或圖片請求一定成功，仍以實際 API 回應為準。
 
 若沒有本次金鑰，仍可使用 Apps Script 指令碼屬性 GEMINI_API_KEY（若後端已設定）。兩者都未設定時，保留手動輸入與圖片預覽。辨識後仍須核對數據再套用。
 

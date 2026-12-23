@@ -120,7 +120,7 @@ details.raw summary{cursor:pointer;color:var(--accent)}
     <b>AI 辨識設定</b>
     <p>填入自己的 Google Gemini API Key，可用於物理分析手抄圖片與 NIR 照片辨識。金鑰只保留在本次頁面記憶體，重新整理或關閉頁面即清除，不會存入日報或 Google 試算表。開始辨識時，圖片會直接傳送至 Google Gemini，並使用此金鑰的 API 額度。</p>
     <div class="ai-row"><label for="geminiKey">Gemini API Key <input id="geminiKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="貼上你的 Gemini API Key" style="width:min(360px,75vw)"></label><button id="geminiKeyApply" class="primary">套用金鑰</button><button id="geminiKeyTest" disabled>測試連線</button><button id="geminiKeyClear" disabled>清除金鑰</button></div>
-    <div class="ai-row"><label for="geminiModel">Gemini 模型（本次金鑰使用） <input id="geminiModel" value="gemini-2.5-flash" autocomplete="off" spellcheck="false"></label><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">取得 Gemini API Key</a></div>
+    <div class="ai-row"><label for="geminiModel">Gemini 模型（本次金鑰使用） <select id="geminiModel"><option value="">自動選擇（套用金鑰後讀取）</option></select></label><button id="geminiModels" disabled>重新讀取模型</button><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">取得 Gemini API Key</a></div>
     <p id="geminiKeyStatus" class="status" role="status">尚未設定金鑰；填入後按「套用金鑰」。</p>
   </div>
 
@@ -966,15 +966,75 @@ function applyAi(){
 let browserApiKey='',aiRunning=false,keyTesting=false;
 const geminiRequests=new Set();
 const aiReady=()=>!!browserApiKey||aiOn;
-function geminiModel(){
-  const model=String($('#geminiModel').value||'').trim()||'gemini-2.5-flash';
-  if(!/^gemini-[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(model))throw Error('請輸入有效 Gemini 模型名稱');
-  return model;
+// Models are discovered for this key instead of assuming a fixed model name.
+let availableGeminiModels=[],modelsForKey='',modelLoad=null;
+function resetGeminiModels(){
+  availableGeminiModels=[];modelsForKey='';modelLoad=null;
+  $('#geminiModel').innerHTML='<option value="">自動選擇（套用金鑰後讀取）</option>';$('#geminiModel').value='';
 }
+function usableGeminiModels(models){
+  const unique=new Map();
+  for(const m of models||[]){const id=String(m?.name||'').replace(/^models\//,'');
+    if(!/^gemini-[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(id)||!m.supportedGenerationMethods?.includes('generateContent')||/tts|image|audio|embedding|live|robotic/i.test(id))continue;
+    unique.set(id,{id,label:String(m.displayName||id)});
+  }
+  const rank=id=>(/preview|experimental|exp-|latest/.test(id)?4:0)+(/flash/.test(id)?0:2);
+  return [...unique.values()].sort((a,b)=>rank(a.id)-rank(b.id)||b.id.localeCompare(a.id,undefined,{numeric:true}));
+}
+async function loadGeminiModels(force=false){
+  const key=browserApiKey;if(!key)throw Error('請先填入並套用 Gemini API Key');
+  if(!force&&modelsForKey===key&&availableGeminiModels.length)return availableGeminiModels;
+  if(modelLoad?.key===key)return modelLoad.promise;
+  const controller=new AbortController();geminiRequests.add(controller);const timer=setTimeout(()=>controller.abort(),60000);
+  const promise=(async()=>{
+    const all=[],seen=new Set();let pageToken='';
+    try{
+      do{
+        const url=new URL('https://generativelanguage.googleapis.com/v1beta/models');url.searchParams.set('pageSize','100');if(pageToken)url.searchParams.set('pageToken',pageToken);
+        const response=await fetch(url.toString(),{method:'GET',headers:{'x-goog-api-key':key},signal:controller.signal,credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin',cache:'no-store'});
+        if(!response.ok)throw geminiHttpError(response.status);
+        const body=await response.json();if(!Array.isArray(body.models))throw Error('Google 未回傳模型清單，請稍後重新讀取');
+        all.push(...body.models);pageToken=body.nextPageToken||'';
+        if(pageToken&&(seen.has(pageToken)||seen.size>=20))throw Error('模型清單未完整讀取，請重新讀取');if(pageToken)seen.add(pageToken);
+      }while(pageToken);
+      if(key!==browserApiKey||controller.signal.aborted)throw Error('金鑰已變更或讀取已取消');
+      const models=usableGeminiModels(all);if(!models.length)throw Error('此金鑰沒有可用的 Gemini 內容辨識模型，請確認使用的是 Google AI Studio Gemini API Key');
+      const previous=$('#geminiModel').value;availableGeminiModels=models;modelsForKey=key;
+      $('#geminiModel').innerHTML=models.map(m=>`<option value="${esc(m.id)}">${esc(m.label)}（${esc(m.id)}）</option>`).join('');
+      $('#geminiModel').value=models.some(m=>m.id===previous)?previous:models[0].id;
+      return models;
+    }catch(e){
+      if(e?.name==='AbortError')throw Error('模型清單讀取已取消或超時，請重新讀取');
+      if(e instanceof TypeError)throw Error('無法讀取 Gemini 模型清單，請檢查網路或金鑰網站來源限制');
+      throw e;
+    }finally{clearTimeout(timer);geminiRequests.delete(controller);if(modelLoad?.controller===controller)modelLoad=null}
+  })();
+  modelLoad={key,promise,controller};return promise;
+}
+async function selectedGeminiModel(){
+  const models=await loadGeminiModels();const id=$('#geminiModel').value;
+  if(!models.some(m=>m.id===id))throw Error('請從可用模型下拉選單選擇辨識模型');
+  return id;
+}
+async function refreshGeminiModels(){
+  try{
+    if($('#geminiKey').value)setBrowserApiKey();
+    keyTesting=true;$('#geminiKeyTest').disabled=true;$('#geminiModels').disabled=true;
+    $('#geminiKeyStatus').textContent='讀取此金鑰的可用模型中（不傳送圖片）…';
+    const models=await loadGeminiModels(true);$('#geminiKeyStatus').textContent=`已讀取 ${models.length} 個可用內容辨識模型，已選擇 ${$('#geminiModel').value}。可上傳圖片開始辨識。`;
+  }catch(e){$('#geminiKeyStatus').textContent='模型讀取失敗：'+e.message}
+  finally{keyTesting=false;updateGeminiButtons()}
+}
+function updateGeminiButtons(){
+  const noKey=!browserApiKey&&!$('#geminiKey').value;
+  $('#geminiKeyTest').disabled=keyTesting||noKey;$('#geminiModels').disabled=keyTesting||noKey;
+}
+$('#geminiModels').onclick=refreshGeminiModels;
+
 function updateAiSettings(){
   $('#geminiKeyStatus').textContent=browserApiKey?'本次金鑰已套用（尚未驗證）；重新整理或關閉頁面後清除。':aiOn?'使用 Apps Script 後端金鑰。也可填入本次使用的金鑰。':'尚未設定金鑰；請在上方輸入 Gemini API Key 並按「套用金鑰」。';
   $('#geminiKeyClear').disabled=!browserApiKey&&!$('#geminiKey').value;
-  $('#geminiKeyTest').disabled=keyTesting||(!browserApiKey&&!$('#geminiKey').value);
+  updateGeminiButtons();
   $('#aiFile').disabled=false;
   $('#aiGo').disabled=aiRunning||!aiReady()||!aiFiles.length;
   updatePhysicalService();
@@ -983,28 +1043,29 @@ function stopGeminiRequests(){for(const controller of geminiRequests)controller.
 function setBrowserApiKey(){
   const input=$('#geminiKey'),key=String(input.value||'').trim();
   if(!/^[A-Za-z0-9_-]{20,200}$/.test(key)){input.value='';throw Error('請貼上完整 Gemini API Key，不要包含空格或引號')}
-  geminiModel();stopGeminiRequests();browserApiKey=key;input.value='';updateAiSettings();
+  stopGeminiRequests();browserApiKey=key;resetGeminiModels();input.value='';updateAiSettings();
 }
-$('#geminiKeyApply').onclick=()=>{try{setBrowserApiKey();$('#geminiKeyStatus').textContent='本次金鑰已套用。可按「測試連線」，或上傳圖片開始辨識。'}catch(e){$('#geminiKeyStatus').textContent=e.message}};
-$('#geminiKey').addEventListener('input',()=>{$('#geminiKeyClear').disabled=!browserApiKey&&!$('#geminiKey').value;$('#geminiKeyTest').disabled=keyTesting||(!browserApiKey&&!$('#geminiKey').value)});
-$('#geminiKeyClear').onclick=()=>{stopGeminiRequests();browserApiKey='';$('#geminiKey').value='';updateAiSettings()};
-window.addEventListener('pagehide',()=>{stopGeminiRequests();browserApiKey='';$('#geminiKey').value=''});
+$('#geminiKeyApply').onclick=async()=>{try{setBrowserApiKey();await refreshGeminiModels()}catch(e){$('#geminiKeyStatus').textContent=e.message}};
+$('#geminiKey').addEventListener('input',()=>{$('#geminiKeyClear').disabled=!browserApiKey&&!$('#geminiKey').value;updateGeminiButtons()});
+$('#geminiKeyClear').onclick=()=>{stopGeminiRequests();browserApiKey='';resetGeminiModels();$('#geminiKey').value='';updateAiSettings()};
+window.addEventListener('pagehide',()=>{stopGeminiRequests();browserApiKey='';resetGeminiModels();$('#geminiKey').value=''});
 window.addEventListener('pageshow',()=>{updateAiSettings()});
 function geminiHttpError(status){
-  return Error(({400:'金鑰無效或請求格式不符，請核對 Gemini API Key 與模型設定',401:'金鑰驗證失敗；新建立的金鑰請稍候再試',403:'金鑰沒有使用權限，請檢查 API 與網站來源限制',404:'找不到此模型，請更改模型名稱',429:'已達 API 額度或速率限制，請稍後再試或檢查 Google AI Studio 額度'}[status])||`Gemini 服務暫時無法使用（HTTP ${status}），請稍後再試`);
+  return Error(({400:'金鑰無效或請求格式不符，請核對 Gemini API Key 與模型設定',401:'金鑰驗證失敗；新建立的金鑰請稍候再試',403:'金鑰沒有使用權限，請檢查 API 與網站來源限制',404:'此模型目前不可用，請按「重新讀取模型」再從下拉選單選擇',429:'已達 API 額度或速率限制，請稍後再試或檢查 Google AI Studio 額度'}[status])||`Gemini 服務暫時無法使用（HTTP ${status}），請稍後再試`);
 }
 async function geminiRequest(prompt,images,metadataOnly=false){
   const key=browserApiKey;if(!key)throw Error('請先填入並套用 Gemini API Key');
-  const model=geminiModel(),controller=new AbortController();geminiRequests.add(controller);
+  if(metadataOnly){await loadGeminiModels(true);return true}
+  const model=await selectedGeminiModel();if(key!==browserApiKey)throw Error('金鑰已變更，請重新辨識');
+  const controller=new AbortController();geminiRequests.add(controller);
   const timer=setTimeout(()=>controller.abort(),60000);
   try{
-    const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+(metadataOnly?'':':generateContent');
-    const options={method:metadataOnly?'GET':'POST',headers:{'x-goog-api-key':key},signal:controller.signal,credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin',cache:'no-store'};
-    if(!metadataOnly){options.headers['Content-Type']='application/json';options.body=JSON.stringify({contents:[{parts:[{text:prompt},...images.map(im=>({inline_data:{mime_type:im.mime,data:im.data}}))]}],generationConfig:{responseMimeType:'application/json',temperature:0}})}
+    const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent';
+    const options={method:'POST',headers:{'x-goog-api-key':key},signal:controller.signal,credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin',cache:'no-store'};
+    options.headers['Content-Type']='application/json';options.body=JSON.stringify({contents:[{parts:[{text:prompt},...images.map(im=>({inline_data:{mime_type:im.mime,data:im.data}}))]}],generationConfig:{responseMimeType:'application/json',temperature:0}});
     const response=await fetch(url,options);
     if(!response.ok)throw geminiHttpError(response.status);
     const body=await response.json();
-    if(metadataOnly){if(!body.supportedGenerationMethods?.includes('generateContent'))throw Error('此模型不支援圖片內容辨識，請選擇其他模型');return true}
     const candidate=body.candidates?.[0];
     if(candidate?.finishReason&&candidate.finishReason!=='STOP')throw Error('AI 回應未完整完成，請減少圖片張數或換清楚圖片後再試');
     const text=(candidate?.content?.parts||[]).filter(p=>typeof p.text==='string'&&!p.thought).map(p=>p.text).join('');
@@ -1022,14 +1083,7 @@ async function extractAi(prompt,images){
   if(aiOn)return gs('aiExtract',prompt,images);
   throw Error('請在「AI 辨識設定」填入並套用 Gemini API Key');
 }
-$('#geminiKeyTest').onclick=async()=>{
-  try{
-    if($('#geminiKey').value)setBrowserApiKey();
-    keyTesting=true;$('#geminiKeyTest').disabled=true;$('#geminiKeyStatus').textContent='測試連線中（僅查詢模型資訊，不傳送圖片）…';
-    await geminiRequest('',[],true);$('#geminiKeyStatus').textContent='連線成功，金鑰與模型可使用。圖片辨識仍依你的 API 額度執行。';
-  }catch(e){$('#geminiKeyStatus').textContent='連線測試失敗：'+e.message}
-  finally{keyTesting=false;$('#geminiKeyTest').disabled=!browserApiKey&&!$('#geminiKey').value}
-};
+$('#geminiKeyTest').onclick=refreshGeminiModels;
 
 // ---------- Handwritten physical analysis intake ----------
 let physicalFiles=[],physicalRows=[],physicalRevision=0,physicalRunning=false;
