@@ -1,6 +1,6 @@
 # 屏東飼料廠 製程與成品品質化驗日報（Q-10）線上版
 
-網頁版製程日報：上傳 NIR 匯出 Excel 自動填入、物性試驗（粗細度、含粉率、堅牢度、比重）計算、依 R-20 飼料成份製程管制標準表自動判定、品質指數與本月累計平均／標準差、匯出與原日報相同格式的 Excel（屏東廠、data、Sheet1 三個分頁）。資料存在 Google 試算表。
+網頁版製程日報：上傳 NIR 匯出 Excel 自動填入、依 R-20 飼料成份製程管制標準表自動判定、品質指數與本月累計平均／標準差、匯出與原日報相同格式的 Excel（屏東廠、data、Sheet1 三個分頁）。資料存在 Google 試算表。
 
 ## 網址
 - GitHub Pages：https://dachanqa-report.github.io/pingtung-daily-report/

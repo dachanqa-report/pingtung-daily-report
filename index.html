@@ -97,20 +97,6 @@ details.raw summary{cursor:pointer;color:var(--accent)}
 .nsrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .foot{margin-top:24px;font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:2px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:6px;font-size:13px;z-index:20}
-.phtop{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-top:10px}
-.phtop .phf{flex-direction:row;align-items:center;gap:6px}
-.phtop .phf input{width:90px}
-.phformula{margin-top:8px;font-family:var(--f-num);font-size:12px;color:var(--accent);background:var(--accent-soft);border-radius:5px;padding:6px 10px}
-.phlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,460px),1fr));gap:10px;margin-top:10px}
-.phrow{border:1px solid var(--line);border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
-.phrow.ns{opacity:.6}
-.phgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
-.phf{display:flex;flex-direction:column;gap:2px;min-width:0}
-.phf>span:first-child,.phf>label{font-size:11px;color:var(--mute);letter-spacing:.03em}
-.res{font-size:12px;font-family:var(--f-num);display:flex;flex-wrap:wrap;gap:2px 6px;align-items:center;min-height:20px}
-.res .spec{color:var(--mute)}
-.okt{color:var(--ok)}.badt{color:var(--bad)}
-.numt{font-family:var(--f-num);color:var(--ink)}
 @media (max-width:560px){.meta{grid-template-columns:repeat(2,minmax(0,1fr))}.idx strong{font-size:16px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -177,18 +163,6 @@ details.raw summary{cursor:pointer;color:var(--accent)}
     </div>
     <div class="thumbs" id="aiThumbs"></div>
     <div id="aiResult"></div>
-  </div>
-
-  <div class="panel" id="phys">
-    <b>物性試驗計算</b>
-    <p>每個樣品填入樣品總重、袋重和各篩層秤出的重量，自動算出粗細度與含粉率；堅牢度和比重直接填測定結果。依日報標準判定後同步填進下方日報欄位。</p>
-    <div class="phtop">
-      <div class="dates" id="phTabs" style="margin-top:0"></div>
-      <label class="chk"><input type="checkbox" id="phTare"> 秤量重量也含袋重（自動扣除）</label>
-      <label class="chk"><input type="checkbox" id="phAll"> 顯示 NO SAMPLE 品項</label>
-    </div>
-    <div class="phformula" id="phFormula"></div>
-    <div class="phlist" id="phList"></div>
   </div>
 
   <div class="panel">
@@ -340,21 +314,6 @@ function cardHTML(key){
   const s=slotFor(key), e=key.startsWith('x')?cur.extras.find(x=>x.id===key):entry(key);
   const chem=chemKeys(s).map(c=>fieldHTML(key,c.k,c.l,ruleTxt(chemStd(s.code,c.k,s),c.d),e[c.k],c.d)).join('');
   const phys=s.phys.map(p=>fieldHTML(key,'p.'+p.k,p.l+(p.u==='%'?' %':' '+p.u),ruleTxt(p.r,2),e.p?.[p.k],2)).join('');
-  const raw=e.raw||{};
-  let rawHTML='';
-  const sieves=s.phys.filter(p=>p.sieve), others=s.phys.filter(p=>!p.sieve);
-  if(s.phys.length){
-    let g='';
-    if(sieves.length){
-      g+=`<label class="fld"><span>樣品總重 g</span><input class="num" inputmode="decimal" id="${key}-r-wt" data-r="wt" value="${raw.wt??''}"></label>`;
-      for(const p of sieves) g+=`<label class="fld"><span>${esc(p.l)} 篩層重 g</span><input class="num" inputmode="decimal" id="${key}-r-${p.k}" data-r="${p.k}" value="${raw[p.k]??''}"></label>`;
-      g+=`<div class="formula">粗細度 = 該篩層重 ÷ 樣品總重 × 100</div>`;
-    }
-    for(const p of others){const R=RAW[p.k];if(!R)continue;
-      for(const [rk,rl] of R.f) g+=`<label class="fld"><span>${esc(p.l)}・${esc(rl)}</span><input class="num" inputmode="decimal" id="${key}-r-${p.k}-${rk}" data-r="${p.k}.${rk}" value="${raw[p.k]?.[rk]??''}"></label>`;
-      g+=`<div class="formula">${esc(R.txt)}</div>`;}
-    rawHTML=phItems(s).length?`<div class="status">物性可在上方「物性試驗計算」輸入秤重自動算出，也可以直接填結果。</div>`:'';
-  }
   const nsOpts=NS_REASONS.map(r=>`<option${e.nsWhy===r?' selected':''}>${r}</option>`).join('');
   return `<article class="card" id="card-${key}" data-key="${key}">
     <div class="ch"><span class="no">(${s.no})</span><span class="pill mute">${esc(s.cat)}</span><span class="nm">${esc(s.name)}</span><span class="cd">${esc(s.code)}</span><span class="grow"></span><span class="pill" data-st></span>
@@ -368,7 +327,6 @@ function cardHTML(key){
       <label class="chk" style="align-self:end"><input type="checkbox" data-extra ${e.extra?'checked':''}> 外加</label>
     </div>
     <div class="fields">${chem}${phys}</div>
-    ${rawHTML}
     <div class="cum" data-cum></div>
   </article>`;
 }
@@ -378,7 +336,6 @@ function renderAll(){
   $('#extras').innerHTML=cur.extras.map(x=>cardHTML(x.id)).join('')||'<p class="status">今天沒有其他品項。</p>';
   document.querySelectorAll('.card').forEach(refreshCard);
   refreshSummary();
-  renderPhys();
 }
 function refreshCard(card){
   const key=card.dataset.key, s=slotFor(key), e=key.startsWith('x')?cur.extras.find(x=>x.id===key):entry(key);
@@ -802,79 +759,6 @@ $('#export').onclick=async()=>{
   }catch(e){toast('匯出失敗：'+(e?.message||e))}
   finally{btn.disabled=false;btn.textContent='匯出 Excel'}
 };
-
-// ---------- physical test calculator ----------
-const PHT=[
- {id:'mash',l:'雞粉料',f:s=>s.phys.some(p=>p.k==='s6'),txt:'粗細度 % = 篩層重 ÷ 樣品淨重 × 100　（樣品淨重 = 樣品總重 − 袋重）　種19 比重直接填入 g/ml'},
- {id:'crumb',l:'碎粒料',f:s=>s.phys.some(p=>p.k==='sA'),txt:'粗細度 % = 篩上（或篩下）重 ÷ 樣品淨重 × 100　（樣品淨重 = 樣品總重 − 袋重）'},
- {id:'pellet',l:'粒料',f:s=>s.phys.some(p=>p.k==='fines'),txt:'含粉率 % = 篩下細粉重 ÷ 樣品淨重 × 100　（樣品淨重 = 樣品總重 − 袋重）　堅牢度直接填入測定結果 %'}];
-let phTab='mash',phAll=false;
-const getE=k=>k.startsWith('x')?cur.extras.find(x=>x.id===k):entry(k);
-const DIRECT=['pdi','bd'];
-const phItems=s=>s.phys.filter(p=>p.k!=='bd');
-const phCalcItems=s=>s.phys.filter(p=>!DIRECT.includes(p.k));
-const phDirect=s=>s.phys.filter(p=>DIRECT.includes(p.k));
-function measLabel(p){
-  const fixed={s6:'6目篩上重',s610:'10目篩上重（6~10目）',s35:'35目篩下重（底盤）',fines:'篩下細粉重'};
-  if(fixed[p.k])return fixed[p.k];
-  const m=p.l.match(/([<>])(\d+)目/);return m?`${m[2]}目篩${m[1]==='>'?'上':'下'}重`:p.l+'重';
-}
-function phCalc(slot,e){
-  const r=e.phr||{},out={},bag=num(r.bag),gross=num(r.gross);
-  if(gross==null||bag==null)return {net:null,missing:gross!=null&&bag==null,out};
-  const net=gross-bag;if(!(net>0))return {net,out};
-  const adj=v=>{v=num(v);return v==null?null:(cur.phTareIn?v-bag:v)};
-  for(const p of phCalcItems(slot)){const m=adj(r.w?.[p.k]);if(m!=null)out[p.k]=r_(m/net*100,2)}
-  return {net,out};
-}
-function phFormula(){const t=PHT.find(x=>x.id===phTab);$('#phFormula').textContent=t.txt+(cur.phTareIn?'　（秤量重量已扣袋重）':'')}
-function renderPhys(){
-  const t=PHT.find(x=>x.id===phTab);
-  $('#phTabs').innerHTML=PHT.map(x=>`<button class="chipbtn${x.id===phTab?' on':''}" data-phtab="${x.id}">${x.l}</button>`).join('');
-  phFormula();$('#phTare').checked=!!cur.phTareIn;$('#phAll').checked=phAll;
-  const keys=SLOTS.filter(t.f).map(s=>'n'+s.no);if(phTab==='pellet')keys.push(...cur.extras.map(x=>x.id));
-  const list=keys.filter(k=>phAll||!getE(k).ns);
-  $('#phList').innerHTML=list.length?list.map(k=>{const s=slotFor(k),e=getE(k),r=e.phr||{};
-    return `<div class="phrow${e.ns?' ns':''}" data-phkey="${k}">
-      <div class="ch"><span class="no">(${s.no})</span><span class="nm">${esc(s.name)}</span><span class="cd">${esc(s.code)}</span>${e.ns?'<span class="pill mute">NO SAMPLE</span>':''}<span class="grow"></span><span class="status">淨重 <b class="numt" data-net>–</b></span></div>
-      <div class="phgrid">
-        <label class="phf"><span>樣品總重 g</span><input class="num" inputmode="decimal" id="ph-${k}-gross" data-ph="gross" value="${r.gross??''}"></label>
-        <label class="phf"><span>袋重 g</span><input class="num" inputmode="decimal" id="ph-${k}-bag" data-ph="bag" value="${r.bag??''}"></label>
-        ${phCalcItems(s).map(p=>`<div class="phf"><label for="ph-${k}-${p.k}">${esc(measLabel(p))} g</label><input class="num" inputmode="decimal" id="ph-${k}-${p.k}" data-ph="w.${p.k}" value="${r.w?.[p.k]??''}"><span class="res" data-res="${p.k}"></span></div>`).join('')}
-        ${phDirect(s).map(p=>`<div class="phf"><label for="ph-${k}-${p.k}">${p.k==='pdi'?'堅牢度 %（直接填）':'比重 g/ml（直接填）'}</label><input class="num" inputmode="decimal" id="ph-${k}-${p.k}" data-ph="d.${p.k}" value="${e.p?.[p.k]??''}"><span class="res" data-res="${p.k}"></span></div>`).join('')}
-      </div></div>`}).join(''):'<p class="status">今天這一類沒有樣品。勾選「顯示 NO SAMPLE 品項」可以看到全部。</p>';
-  document.querySelectorAll('.phrow').forEach(row=>phRefresh(row,false));
-}
-function phRefresh(row,write){
-  const k=row.dataset.phkey,s=slotFor(k),e=getE(k),{net,missing,out}=phCalc(s,e);
-  row.querySelector('[data-net]').textContent=missing?'請填袋重':net==null?'–':(net>0?r_(net,2)+' g':'袋重大於總重');
-  for(const p of s.phys){
-    const cell=row.querySelector(`[data-res="${p.k}"]`);if(!cell)continue;
-    const direct=DIRECT.includes(p.k),v=direct?num(e.p?.[p.k]):out[p.k],unit=p.u==='%'?'%':' '+p.u;
-    if(v==null){cell.innerHTML=`<span class="spec">${direct?'':esc(p.l)+' '}標準 ${esc(ruleTxt(p.r,2))}</span>`;continue}
-    const ok=judge(v,p.r,2);
-    cell.innerHTML=`<b class="${ok?'okt':'badt'}">${direct?'':esc(p.l)+' '}${direct?v:v.toFixed(2)}${unit}</b><span class="spec">${esc(ruleTxt(p.r,2))}</span><span class="pill ${ok?'ok':'bad'}">${ok?'○':'×'}</span>`;
-    if(write&&!direct){(e.p??={})[p.k]=v;const inp=document.querySelector(`#card-${k} [data-k="p.${p.k}"]`);if(inp)inp.value=v}
-  }
-  if(write){const card=document.getElementById('card-'+k);if(card)refreshCard(card);refreshSummary()}
-}
-function phInput(ev){
-  const t=ev.target;
-  if(t.id==='phAll'){phAll=t.checked;renderPhys();return}
-  if(t.id==='phTare'){cur.phTareIn=t.checked;phFormula();document.querySelectorAll('.phrow').forEach(r=>phRefresh(r,true))}
-  else{
-    const row=t.closest('.phrow');if(!row||!t.dataset.ph)return;
-    const k=row.dataset.phkey,e=getE(k),f=t.dataset.ph;e.phr??={};
-    if(f.startsWith('w.'))(e.phr.w??={})[f.slice(2)]=num(t.value);
-    else if(f.startsWith('d.')){const pk=f.slice(2);(e.p??={})[pk]=num(t.value);const inp=document.querySelector(`#card-${k} [data-k="p.${pk}"]`);if(inp)inp.value=t.value}
-    else e.phr[f]=num(t.value);
-    phRefresh(row,true);
-  }
-  dirty=true;saveDraft();refreshSummary();
-}
-$('#phys').addEventListener('input',phInput);
-$('#phys').addEventListener('change',e=>{if(e.target.type==='checkbox')phInput(e)});
-$('#phys').addEventListener('click',e=>{const b=e.target.closest('[data-phtab]');if(b){phTab=b.dataset.phtab;renderPhys()}});
 
 // ---------- NIR Excel import ----------
 const nz=s=>String(s??'').normalize('NFKC').replace(/\s+/g,'');
