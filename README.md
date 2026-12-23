@@ -38,7 +38,13 @@
 
 ### AI 服務
 
-沿用後端現有 aiExtract API，不在公開網頁存放金鑰。需在 Apps Script 的指令碼屬性設定 GEMINI_API_KEY。未設定時明確顯示未啟用，圖片仍可預覽，原始重量可手動輸入。此功能不代表模型辨識必定正確，核對仍為必要步驟。
+頁面最上方提供「AI 辨識設定」：輸入自己的 Gemini API Key，按「套用金鑰」，再按「測試連線」或上傳圖片開始辨識。金鑰欄位使用 password 遮蔽；套用後清空輸入欄，只保留在此頁面的記憶體，沒有寫入 localStorage、sessionStorage、日報或 Google 試算表，離開或重新整理頁面即清除。
+
+本次金鑰模式由瀏覽器直接呼叫 Google Gemini（x-goog-api-key header），不經 Apps Script；圖片辨識使用該金鑰的 API 額度。連線測試只查詢模型資訊，不傳送圖片。金鑰不放在 URL 或請求內文，頁面不顯示 Google 回傳的完整錯誤內文；清除金鑰會取消未完成的請求。預設模型 gemini-2.5-flash 可自行調整。
+
+若沒有本次金鑰，仍可使用 Apps Script 指令碼屬性 GEMINI_API_KEY（若後端已設定）。兩者都未設定時，保留手動輸入與圖片預覽。辨識後仍須核對數據再套用。
+
+驗證：`node gemini-key.test.cjs` 檢查金鑰生命週期、請求目的地、錯誤隱藏、無儲存、取消請求及後端備援；不需也不使用真實金鑰。
 
 ### 後端修正
 
@@ -49,7 +55,7 @@ saveDay 原本以區域變數 data 儲存明細列，遮蔽同名月報參數，
 執行 `node physical-import.test.cjs`：驗證扣袋重、零值、欄位、日期、批次、整批驗證、成分保留、應用程式啟動與後端月報參數。可傳入本機 NIR JSON 測試資料路徑作為第二個參數；私人分析資料不應提交到公開 repo。
 
 1. 把 index.html 與 Code.gs 同步到 Apps Script，發布新版本（保留原網址）。
-2. 設定後端金鑰，再確認 aiEnabled 回傳 true。
+2. 網頁填入本次金鑰即可辨識；共用後端模式才需要設定指令碼屬性 GEMINI_API_KEY。
 3. 將本次 index.html、Code.gs、README.md、physical-import.test.cjs 提交至 GitHub main，等待 Pages 部署完成。
 4. 實際上傳同日 NIR Excel 和物性圖片，核對後填入、儲存並重新載入驗證。
 

@@ -116,6 +116,14 @@ details.raw summary{cursor:pointer;color:var(--accent)}
 </div></div>
 
 <div class="wrap">
+  <div class="panel" id="geminiSettings">
+    <b>AI 辨識設定</b>
+    <p>填入自己的 Google Gemini API Key，可用於物理分析手抄圖片與 NIR 照片辨識。金鑰只保留在本次頁面記憶體，重新整理或關閉頁面即清除，不會存入日報或 Google 試算表。開始辨識時，圖片會直接傳送至 Google Gemini，並使用此金鑰的 API 額度。</p>
+    <div class="ai-row"><label for="geminiKey">Gemini API Key <input id="geminiKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="貼上你的 Gemini API Key" style="width:min(360px,75vw)"></label><button id="geminiKeyApply" class="primary">套用金鑰</button><button id="geminiKeyTest" disabled>測試連線</button><button id="geminiKeyClear" disabled>清除金鑰</button></div>
+    <div class="ai-row"><label for="geminiModel">Gemini 模型（本次金鑰使用） <input id="geminiModel" value="gemini-2.5-flash" autocomplete="off" spellcheck="false"></label><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">取得 Gemini API Key</a></div>
+    <p id="geminiKeyStatus" class="status" role="status">尚未設定金鑰；填入後按「套用金鑰」。</p>
+  </div>
+
   <div class="panel" id="xlsPanel">
     <b>上傳 NIR Excel 檔</b>
     <p>選 NIR 匯出的 Excel（第一列為「樣品編號、M、CP、fat、品管編號、項目、粗細度…」）。系統會依樣品名稱對到日報品項，對不到的可以自己選，確認後按套用。物性欄依品項類型對應：粉料為 &gt;6目 / 6~10目 / &lt;35目，粒料為含粉率 / 堅牢度，碎粒為上層 / 下層篩。</p>
@@ -898,12 +906,13 @@ $('#aiFile').addEventListener('change',e=>{
   aiFiles=[...e.target.files].slice(0,5);
   $('#aiThumbs').innerHTML='';
   for(const f of aiFiles){const img=document.createElement('img');img.alt=f.name;img.src=URL.createObjectURL(f);$('#aiThumbs').append(img)}
-  $('#aiGo').disabled=!aiFiles.length||!aiOn;
+  $('#aiGo').disabled=!aiFiles.length||!aiReady();
 });
 function productList(){return Object.entries(STD).map(([c,s])=>`${c}\t${s.name}`).join('\n')}
 function shrink(file){return new Promise((res,rej)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{try{const k=Math.min(1,1800/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);res({mime:'image/jpeg',data:c.toDataURL('image/jpeg',0.85).split(',')[1]})}catch(e){rej(e)}finally{URL.revokeObjectURL(url)}};img.onerror=()=>{URL.revokeObjectURL(url);rej(Error('無法讀取圖片，請改用 JPG 或 PNG'))};img.src=url})}
 $('#aiGo').onclick=async()=>{
-  if(!aiOn||!aiFiles.length)return;
+  if(!aiReady()||!aiFiles.length||aiRunning)return;
+  aiRunning=true;
   $('#aiGo').disabled=true;$('#aiMsg').textContent='辨識中，約需 10–40 秒…';$('#aiResult').innerHTML='';
   const prompt=`你是飼料廠品管助理。附圖是近紅外線(NIR)分析儀的結果畫面、列印單或手寫紀錄。請讀出每一個樣品的分析值。
 規則：
@@ -917,13 +926,13 @@ $('#aiGo').onclick=async()=>{
 ${productList()}`;
   try{
     const imgs=await Promise.all(aiFiles.map(shrink));
-    const txt=await gs('aiExtract',prompt,imgs);
+    const txt=await extractAi(prompt,imgs);
     let out;try{out=JSON.parse(txt)}catch(e){const m=String(txt).match(/\[[\s\S]*\]/);out=m?JSON.parse(m[0]):[]}
     aiRows=(Array.isArray(out)?out:[]).filter(x=>x&&typeof x==='object');
     showAiRows();
     $('#aiMsg').textContent=aiRows.length?`讀到 ${aiRows.length} 筆，請核對後套用。`:'圖上沒有讀到樣品數據，換一張清楚一點的照片再試。';
   }catch(e){$('#aiMsg').textContent='辨識失敗：'+(e?.message||e)}
-  finally{$('#aiGo').disabled=!aiFiles.length}
+  finally{aiRunning=false;$('#aiGo').disabled=!aiReady()||!aiFiles.length}
 };
 function targetFor(row){
   const code=row.code!=null?String(row.code).trim():null;
@@ -953,6 +962,75 @@ function applyAi(){
   dirty=true;saveDraft();renderAll();toast(`已填入 ${n} 筆，請檢查紅框欄位`);
 }
 
+// ---------- Per-page Gemini API key (never persisted or sent to Apps Script) ----------
+let browserApiKey='',aiRunning=false,keyTesting=false;
+const geminiRequests=new Set();
+const aiReady=()=>!!browserApiKey||aiOn;
+function geminiModel(){
+  const model=String($('#geminiModel').value||'').trim()||'gemini-2.5-flash';
+  if(!/^gemini-[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(model))throw Error('請輸入有效 Gemini 模型名稱');
+  return model;
+}
+function updateAiSettings(){
+  $('#geminiKeyStatus').textContent=browserApiKey?'本次金鑰已套用（尚未驗證）；重新整理或關閉頁面後清除。':aiOn?'使用 Apps Script 後端金鑰。也可填入本次使用的金鑰。':'尚未設定金鑰；請在上方輸入 Gemini API Key 並按「套用金鑰」。';
+  $('#geminiKeyClear').disabled=!browserApiKey&&!$('#geminiKey').value;
+  $('#geminiKeyTest').disabled=keyTesting||(!browserApiKey&&!$('#geminiKey').value);
+  $('#aiFile').disabled=false;
+  $('#aiGo').disabled=aiRunning||!aiReady()||!aiFiles.length;
+  updatePhysicalService();
+}
+function stopGeminiRequests(){for(const controller of geminiRequests)controller.abort();geminiRequests.clear()}
+function setBrowserApiKey(){
+  const input=$('#geminiKey'),key=String(input.value||'').trim();
+  if(!/^[A-Za-z0-9_-]{20,200}$/.test(key)){input.value='';throw Error('請貼上完整 Gemini API Key，不要包含空格或引號')}
+  geminiModel();stopGeminiRequests();browserApiKey=key;input.value='';updateAiSettings();
+}
+$('#geminiKeyApply').onclick=()=>{try{setBrowserApiKey();$('#geminiKeyStatus').textContent='本次金鑰已套用。可按「測試連線」，或上傳圖片開始辨識。'}catch(e){$('#geminiKeyStatus').textContent=e.message}};
+$('#geminiKey').addEventListener('input',()=>{$('#geminiKeyClear').disabled=!browserApiKey&&!$('#geminiKey').value;$('#geminiKeyTest').disabled=keyTesting||(!browserApiKey&&!$('#geminiKey').value)});
+$('#geminiKeyClear').onclick=()=>{stopGeminiRequests();browserApiKey='';$('#geminiKey').value='';updateAiSettings()};
+window.addEventListener('pagehide',()=>{stopGeminiRequests();browserApiKey='';$('#geminiKey').value=''});
+window.addEventListener('pageshow',()=>{updateAiSettings()});
+function geminiHttpError(status){
+  return Error(({400:'金鑰無效或請求格式不符，請核對 Gemini API Key 與模型設定',401:'金鑰驗證失敗；新建立的金鑰請稍候再試',403:'金鑰沒有使用權限，請檢查 API 與網站來源限制',404:'找不到此模型，請更改模型名稱',429:'已達 API 額度或速率限制，請稍後再試或檢查 Google AI Studio 額度'}[status])||`Gemini 服務暫時無法使用（HTTP ${status}），請稍後再試`);
+}
+async function geminiRequest(prompt,images,metadataOnly=false){
+  const key=browserApiKey;if(!key)throw Error('請先填入並套用 Gemini API Key');
+  const model=geminiModel(),controller=new AbortController();geminiRequests.add(controller);
+  const timer=setTimeout(()=>controller.abort(),60000);
+  try{
+    const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+(metadataOnly?'':':generateContent');
+    const options={method:metadataOnly?'GET':'POST',headers:{'x-goog-api-key':key},signal:controller.signal,credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin',cache:'no-store'};
+    if(!metadataOnly){options.headers['Content-Type']='application/json';options.body=JSON.stringify({contents:[{parts:[{text:prompt},...images.map(im=>({inline_data:{mime_type:im.mime,data:im.data}}))]}],generationConfig:{responseMimeType:'application/json',temperature:0}})}
+    const response=await fetch(url,options);
+    if(!response.ok)throw geminiHttpError(response.status);
+    const body=await response.json();
+    if(metadataOnly){if(!body.supportedGenerationMethods?.includes('generateContent'))throw Error('此模型不支援圖片內容辨識，請選擇其他模型');return true}
+    const candidate=body.candidates?.[0];
+    if(candidate?.finishReason&&candidate.finishReason!=='STOP')throw Error('AI 回應未完整完成，請減少圖片張數或換清楚圖片後再試');
+    const text=(candidate?.content?.parts||[]).filter(p=>typeof p.text==='string'&&!p.thought).map(p=>p.text).join('');
+    if(!text)throw Error('Gemini 未回傳辨識數據，請換清楚圖片後再試');
+    return text;
+  }catch(e){
+    // Do not render remote error bodies, request headers or key material in the page.
+    if(e?.name==='AbortError')throw Error('辨識已取消或超過 60 秒，請重新操作');
+    if(e instanceof TypeError)throw Error('無法連線 Gemini，請檢查網路、瀏覽器或 API 網站來源限制');
+    throw e;
+  }finally{clearTimeout(timer);geminiRequests.delete(controller)}
+}
+async function extractAi(prompt,images){
+  if(browserApiKey)return geminiRequest(prompt,images);
+  if(aiOn)return gs('aiExtract',prompt,images);
+  throw Error('請在「AI 辨識設定」填入並套用 Gemini API Key');
+}
+$('#geminiKeyTest').onclick=async()=>{
+  try{
+    if($('#geminiKey').value)setBrowserApiKey();
+    keyTesting=true;$('#geminiKeyTest').disabled=true;$('#geminiKeyStatus').textContent='測試連線中（僅查詢模型資訊，不傳送圖片）…';
+    await geminiRequest('',[],true);$('#geminiKeyStatus').textContent='連線成功，金鑰與模型可使用。圖片辨識仍依你的 API 額度執行。';
+  }catch(e){$('#geminiKeyStatus').textContent='連線測試失敗：'+e.message}
+  finally{keyTesting=false;$('#geminiKeyTest').disabled=!browserApiKey&&!$('#geminiKey').value}
+};
+
 // ---------- Handwritten physical analysis intake ----------
 let physicalFiles=[],physicalRows=[],physicalRevision=0,physicalRunning=false;
 const PHYSICAL_FIELDS={mash:['s6','s610','s35'],pellet:['fines','pdi'],crumble:['sA','sB'],single:['s6','pdi'],cornCoarse:['s6','s610','s20'],cornFine:['s12']};
@@ -974,8 +1052,8 @@ function physicalTarget(row){
 }
 function resetPhysicalConfirm(){$('#physicalConfirm').checked=false}
 function updatePhysicalService(){
-  $('#physicalGo').disabled=physicalRunning||!aiOn||!physicalFiles.length;
-  if(!physicalRunning)$('#physicalMsg').textContent=aiOn?'選擇圖片後按辨識；辨識結果必須核對後才會填入。':'AI 圖片辨識尚未啟用：請在 Apps Script 設定 GEMINI_API_KEY。仍可按「手動新增一列」輸入原始重量。';
+  $('#physicalGo').disabled=physicalRunning||!aiReady()||!physicalFiles.length;
+  if(!physicalRunning)$('#physicalMsg').textContent=aiReady()?'選擇圖片後按辨識；辨識結果必須核對後才會填入。':'AI 圖片辨識尚未啟用：請在頁面上方「AI 辨識設定」填入 Gemini API Key。仍可手動輸入原始重量。';
 }
 $('#physicalFile').addEventListener('change',e=>{
   physicalRevision++;physicalFiles=[...e.target.files].slice(0,5);physicalRows=[];resetPhysicalConfirm();$('#physicalResult').innerHTML='';
@@ -998,11 +1076,11 @@ mode: mash 粉料三篩；pellet 粒料；crumble 碎粒；single 單篩粉料�
 同一張圖可以有玉米及成品。不要把玉米塞入成品。每列原始品名保留。
 目前日報年份 ${curDate.slice(0,4)}；產品清單：\n${productList()}`}
 $('#physicalGo').onclick=async()=>{
-  if(!aiOn||!physicalFiles.length||physicalRunning)return;
+  if(!aiReady()||!physicalFiles.length||physicalRunning)return;
   physicalRunning=true;const rev=physicalRevision;$('#physicalGo').disabled=true;resetPhysicalConfirm();$('#physicalMsg').textContent='辨識手抄圖片中，請稍候…';
   try{
     if(physicalFiles.some(f=>!f.type.startsWith('image/')||f.size>20*1024*1024))throw Error('請選擇每張 20 MB 以下的圖片');
-    const imgs=await Promise.all(physicalFiles.map(shrink)),txt=await gs('aiExtract',physicalPrompt(),imgs);
+    const imgs=await Promise.all(physicalFiles.map(shrink)),txt=await extractAi(physicalPrompt(),imgs);
     if(rev!==physicalRevision)return;
     const out=JSON.parse(String(txt).replace(/^\s*```(?:json)?\s*|\s*```\s*$/g,''));
     if(!out||!Array.isArray(out.rows)||out.rows.length>100)throw Error('AI 回傳格式不正確，請重新辨識');
@@ -1013,7 +1091,7 @@ $('#physicalGo').onclick=async()=>{
     $('#physicalDate').value=/^\d{4}-\d{2}-\d{2}$/.test(out.date||'')?out.date:'';
     showPhysicalRows();$('#physicalMsg').textContent=`讀到 ${physicalRows.length} 列。請核對原始重量、配對品項與記錄日期，再勾選要套用的列。`;
   }catch(e){$('#physicalMsg').textContent='辨識失敗：'+(e?.message||e)}
-  finally{physicalRunning=false;$('#physicalGo').disabled=!aiOn||!physicalFiles.length}
+  finally{physicalRunning=false;$('#physicalGo').disabled=!aiReady()||!physicalFiles.length}
 };
 function physicalOptions(){return '<option value="">— 請選擇品項 —</option>'+physicalTargets().map(t=>`<option value="${esc(t.key)}">${esc(t.name)} ${esc(physicalEntry(t.key)?.qc||'')}</option>`).join('')+'<optgroup label="其他品項">'+Object.entries(STD).filter(([c])=>!SLOTS.some(s=>s.code===c)&&!cur.extras.some(e=>e.code===c)).map(([c,s])=>`<option value="new:${esc(c)}">${esc(c)} ${esc(s.name)}</option>`).join('')+'</optgroup>'}
 function physicalValidate(row){
@@ -1306,6 +1384,7 @@ async function loadDays(first){
   }catch(e){$('#store').textContent='讀取試算表失敗：'+(e?.message||e)}
 }
 showStdNow();
+updateAiSettings();
 loadDate(curDate);
 renderDates();
 // 標準表：試算表裡上傳過的版本優先，沒有就用日報範本 Sheet1
@@ -1319,10 +1398,10 @@ if(BACKEND){
   $('#store').textContent='讀取 Google 試算表…';
   loadDays(true);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')loadDays(false)});
-  gs('aiEnabled').then(on=>{aiOn=!!on;updatePhysicalService();if(!aiOn){$('#aiPanel').querySelector('p').textContent='AI 照片辨識尚未啟用（需要在 Apps Script 設定 GEMINI_API_KEY）。請改用上傳 NIR Excel 或手動輸入。';$('#aiFile').disabled=true}}).catch(()=>{});
+  gs('aiEnabled').then(on=>{aiOn=!!on;updateAiSettings()}).catch(()=>{aiOn=false;updateAiSettings()});
 }else{
   try{const all=JSON.parse(localStorage.getItem(LS+':all')||'null');if(all)days=all}catch(e){}
-  $('#store').textContent='預覽模式（未連線 Google 試算表）';$('#aiPanel').hidden=true;updatePhysicalService();renderDates();
+  $('#store').textContent='預覽模式（未連線 Google 試算表）';updateAiSettings();renderDates();
 }
 </script>
 
