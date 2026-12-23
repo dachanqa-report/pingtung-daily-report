@@ -22,3 +22,35 @@
 1. 在 Apps Script 編輯器修改程式碼.gs／index.html 後存檔
 2. 部署 → 管理部署作業 → 編輯 → 版本選「新版本」→ 部署（網址不變）
 3. 同步把 index.html 更新到這個 repo，GitHub Pages 才會是新版
+
+
+## 物理分析圖片匯入
+
+新增「上傳物理分析計算數據」：圖片辨識、原始重量核對、日期確認、品項選擇、計算預覽與套用。採用使用者提供的 feed-nir-draft-to-excel-v3 規則：百分比 = 篩重 /（總重 - 袋重）×100，四捨五入至兩位；堅牢度保留手抄百分比。
+
+- 粉料三篩：>6目、6~10目、<35目；粒料：含粉率、堅牢度；碎粒：上層、下層篩。
+- 品項依品管編號優先，其次名稱／代號；多批次或不明品名需手選。沒有自動勾選辨識結果。
+- 日期必須和日報一致，並勾選已核對，才可填入。無效淨重、篩重超限、類型不符、品管編號不符都會擋下整批，避免部分寫入。
+- 套用只更換該品項物性；缺值留空，清除舊原始重量；NIR 成分保留。原始重量存入日報 JSON 的 physicalDraft，並在 Excel data 分頁末尾附核對記錄。
+- 玉米獨立核對與儲存，不計入成品品質指數；粗玉米上限 5%／下限 50%／上限 3%，細玉米上限 2%。
+- NIR 匯入優先從樣品編號擷取 C 開頭品管編號。Excel 物性需另外勾選，預設僅匯入化學分析與樣品資料，避免前日模板物性殘留。
+- 同一固定品項有多筆 NIR 樣品會停止套用，需先處理批次對應。
+
+### AI 服務
+
+沿用後端現有 aiExtract API，不在公開網頁存放金鑰。需在 Apps Script 的指令碼屬性設定 GEMINI_API_KEY。未設定時明確顯示未啟用，圖片仍可預覽，原始重量可手動輸入。此功能不代表模型辨識必定正確，核對仍為必要步驟。
+
+### 後端修正
+
+saveDay 原本以區域變數 data 儲存明細列，遮蔽同名月報參數，造成 writeData_ 收不到每月分頁 payload；改名為 detailRows。更新 Code.gs 後需在 Apps Script 發布新版本；只更新 GitHub 不會更新 Apps Script 部署。
+
+### 驗證與部署
+
+執行 `node physical-import.test.cjs`：驗證扣袋重、零值、欄位、日期、批次、整批驗證、成分保留、應用程式啟動與後端月報參數。可傳入本機 NIR JSON 測試資料路徑作為第二個參數；私人分析資料不應提交到公開 repo。
+
+1. 把 index.html 與 Code.gs 同步到 Apps Script，發布新版本（保留原網址）。
+2. 設定後端金鑰，再確認 aiEnabled 回傳 true。
+3. 將本次 index.html、Code.gs、README.md、physical-import.test.cjs 提交至 GitHub main，等待 Pages 部署完成。
+4. 實際上傳同日 NIR Excel 和物性圖片，核對後填入、儲存並重新載入驗證。
+
+GitHub Pages 與 Apps Script 是獨立部署：更新本儲存庫會發布 GitHub Pages；Code.gs 的修正必須另在 Apps Script 發布新版本。AI 功能是否可用以網站讀取到的 aiEnabled 狀態為準。

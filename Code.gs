@@ -120,10 +120,10 @@ function saveDay(date, json, header, rows, idx, data) {
         if (col[r][0] === date) rs.deleteRow(r + 2);
       }
     }
-    const data = rows.map(r => [date].concat(r));
-    if (data.length) {
+    const detailRows = rows.map(r => [date].concat(r));
+    if (detailRows.length) {
       const width = head.length;
-      const fixed = data.map(r => { const x = r.slice(0, width); while (x.length < width) x.push(''); return x; });
+      const fixed = detailRows.map(r => { const x = r.slice(0, width); while (x.length < width) x.push(''); return x; });
       rs.getRange(rs.getLastRow() + 1, 1, fixed.length, width).setValues(fixed);
       const n = rs.getLastRow() - 1;
       rs.getRange(2, 1, n, width).sort({ column: 1, ascending: true });
@@ -292,3 +292,4 @@ function aiExtract(prompt, images) {
 
 /** 115/11/03 日報（由 屏東廠製程日報1151103.xlsx 匯入） */
 const SEED_1103 = "{\"date\":\"2026-11-03\",\"entries\":{\"n2\":{\"mfg\":\"11.03\",\"qc\":\"C302581\",\"item\":\"112桶\",\"extra\":true,\"M\":11.8,\"CP\":17.3,\"F\":5.3,\"p\":{\"s6\":1.62,\"s610\":29.95,\"s35\":11.41}},\"n3\":{\"mfg\":\"11.03\",\"qc\":\"C302582\",\"item\":\"106桶\",\"extra\":true,\"M\":11.7,\"CP\":16.4,\"F\":4,\"p\":{\"s6\":1.27,\"s610\":28.02,\"s35\":10.56}},\"n4\":{\"mfg\":\"11.03\",\"qc\":\"C302583\",\"item\":\"107桶\",\"extra\":true,\"M\":11.9,\"CP\":16.9,\"F\":5.5,\"p\":{\"s6\":1.59,\"s610\":27.58,\"s35\":9.72,\"bd\":0.64}},\"n5\":{\"mfg\":\"11.03\",\"qc\":\"C302584\",\"item\":\"99桶\",\"extra\":false,\"M\":12.2,\"CP\":19.5,\"F\":8.8,\"p\":{\"fines\":1.95,\"pdi\":97.64}},\"n7\":{\"mfg\":\"11.03\",\"qc\":\"C302585\",\"item\":\"132桶\",\"extra\":false,\"M\":11.6,\"CP\":19.3,\"F\":9.2,\"p\":{\"fines\":1.72,\"pdi\":97.98}},\"n8\":{\"mfg\":\"11.03\",\"qc\":\"C302586\",\"item\":\"154桶\",\"extra\":false,\"M\":12.4,\"CP\":17.2,\"F\":8.5,\"p\":{\"fines\":2.52,\"pdi\":98.12}},\"n9\":{\"mfg\":\"11.03\",\"qc\":\"C302587\",\"item\":\"147桶\",\"extra\":false,\"M\":10.7,\"CP\":21.5,\"F\":6.4,\"p\":{\"sA\":1.95,\"sB\":8.1}},\"n15\":{\"mfg\":\"11.03\",\"qc\":\"C302588\",\"item\":\"156桶\",\"extra\":false,\"M\":11.6,\"CP\":18.2,\"F\":7.98,\"p\":{\"fines\":1.35,\"pdi\":98.41}},\"n1\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n6\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n10\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n11\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n12\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n13\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n14\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n16\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n17\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n18\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n19\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n20\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n21\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n22\":{\"ns\":true,\"nsWhy\":\"未說明原因\"},\"n23\":{\"ns\":true,\"nsWhy\":\"未說明原因\"}},\"extras\":[{\"id\":\"x1\",\"code\":\"11052\",\"mfg\":\"11.03\",\"qc\":\"C302589\",\"item\":\"2號機\",\"extra\":true,\"M\":10.8,\"CP\":17.8,\"F\":8.8,\"p\":{\"fines\":1.8,\"pdi\":97.62}},{\"id\":\"x2\",\"code\":\"11082\",\"mfg\":\"11.03\",\"qc\":\"C302590\",\"item\":\"1號機\",\"extra\":true,\"M\":10.6,\"CP\":18.5,\"F\":8.1,\"p\":{\"fines\":2.72,\"pdi\":98.67}}],\"updated\":\"2026-11-03T17:00:00+08:00\",\"source\":\"由 屏東廠製程日報1151103.xlsx 匯入\"}";
+
