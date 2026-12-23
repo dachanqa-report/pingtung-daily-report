@@ -118,7 +118,7 @@ details.raw summary{cursor:pointer;color:var(--accent)}
 <div class="wrap">
   <div class="panel" id="geminiSettings">
     <b>AI 辨識設定</b>
-    <p>填入自己的 Google Gemini API Key，可用於物理分析手抄圖片與 NIR 照片辨識。金鑰只保留在本次頁面記憶體，重新整理或關閉頁面即清除，不會存入日報或 Google 試算表。開始辨識時，圖片會直接傳送至 Google Gemini，並使用此金鑰的 API 額度。</p>
+    <p>填入自己的 Google Gemini API Key，可用於物理分析手抄圖片辨識。金鑰只保留在本次頁面記憶體，重新整理或關閉頁面即清除，不會存入日報或 Google 試算表。開始辨識時，圖片會直接傳送至 Google Gemini，並使用此金鑰的 API 額度。</p>
     <div class="ai-row"><label for="geminiKey">Gemini API Key <input id="geminiKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="貼上你的 Gemini API Key" style="width:min(360px,75vw)"></label><button id="geminiKeyApply" class="primary">套用金鑰</button><button id="geminiKeyTest" disabled>測試連線</button><button id="geminiKeyClear" disabled>清除金鑰</button></div>
     <div class="ai-row"><label for="geminiModel">Gemini 模型（本次金鑰使用） <select id="geminiModel"><option value="">自動選擇（套用金鑰後讀取）</option></select></label><button id="geminiModels" disabled>重新讀取模型</button><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">取得 Gemini API Key</a></div>
     <p id="geminiKeyStatus" class="status" role="status">尚未設定金鑰；填入後按「套用金鑰」。</p>
@@ -170,18 +170,6 @@ details.raw summary{cursor:pointer;color:var(--accent)}
       <span class="status" id="stdMsg"></span>
     </div>
     <div id="stdResult"></div>
-  </div>
-
-  <div class="panel" id="aiPanel">
-    <b>AI 辨識 NIR 照片</b>
-    <p>上傳 NIR 分析儀的結果畫面照片、列印單或截圖，AI 會讀出各樣品的水分、粗蛋白、脂肪等數值，比對產品代號後填入下方欄位。填入前會先列出讓你確認。</p>
-    <div class="ai-row">
-      <input type="file" id="aiFile" accept="image/*" multiple>
-      <button class="primary" id="aiGo" disabled>開始辨識</button><button id="aiCancel" disabled>取消辨識</button>
-            <span class="status" id="aiMsg"></span>
-    </div>
-    <div class="thumbs" id="aiThumbs"></div>
-    <div id="aiResult"></div>
   </div>
 
   <div class="panel">
@@ -900,70 +888,13 @@ function applyNir(){
   dirty=true;saveDraft();renderAll();toast(`已填入 ${n} 筆，請檢查紅框欄位後按「儲存本日」`);
 }
 
-// ---------- AI recognition (Gemini via Apps Script, optional) ----------
-let aiOn=false, aiFiles=[], aiRows=[];
-$('#aiFile').addEventListener('change',e=>{
-  aiFiles=[...e.target.files].slice(0,5);
-  $('#aiThumbs').innerHTML='';
-  for(const f of aiFiles){const img=document.createElement('img');img.alt=f.name;img.src=URL.createObjectURL(f);$('#aiThumbs').append(img)}
-  $('#aiGo').disabled=!aiFiles.length||!aiReady();
-});
+// ---------- AI recognition helpers (physical analysis) ----------
+let aiOn=false;
 function productList(){return Object.entries(STD).map(([c,s])=>`${c}\t${s.name}`).join('\n')}
 function shrink(file){return new Promise((res,rej)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{try{const k=Math.min(1,1800/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);res({mime:'image/jpeg',data:c.toDataURL('image/jpeg',0.85).split(',')[1]})}catch(e){rej(e)}finally{URL.revokeObjectURL(url)}};img.onerror=()=>{URL.revokeObjectURL(url);rej(Error('無法讀取圖片，請改用 JPG 或 PNG'))};img.src=url})}
-$('#aiGo').onclick=async()=>{
-  if(!aiReady()||!aiFiles.length||aiRunning)return;
-  aiRunning=true;
-  $('#aiGo').disabled=true;$('#aiMsg').textContent='辨識中，約需 10–40 秒…';$('#aiResult').innerHTML='';
-  const prompt=`你是飼料廠品管助理。附圖是近紅外線(NIR)分析儀的結果畫面、列印單或手寫紀錄。請讀出每一個樣品的分析值。
-規則：
-- 只抄寫圖上看得到的數字，看不清楚就填 null，不要推測。
-- 欄位對應：水分/Moisture→M，粗蛋白/Protein/CP→CP，粗脂肪/Fat/F→F，灰分/Ash→Ash，鈣/Ca→Ca，纖維/Fiber→Fi。
-- code 請比對下方產品清單填入產品代號；圖上的樣品名稱或代號對不上任何一項時填 null。
-- qc 是品管編號（例如 C302581），mfg 是製造日期（例如 11.03），沒有就 null。
-只回覆 JSON 陣列，例如：[{"label":"圖上樣品名稱","code":"12591","qc":"C302581","mfg":"11.03","M":11.8,"CP":17.3,"F":5.3,"Ash":null,"Ca":null,"Fi":null}]
-
-產品清單（代號<TAB>名稱）：
-${productList()}`;
-  try{
-    const imgs=await Promise.all(aiFiles.map(shrink));
-    const txt=await extractAi(prompt,imgs);
-    let out;try{out=JSON.parse(txt)}catch(e){const m=String(txt).match(/\[[\s\S]*\]/);out=m?JSON.parse(m[0]):[]}
-    aiRows=(Array.isArray(out)?out:[]).filter(x=>x&&typeof x==='object');
-    showAiRows();
-    $('#aiMsg').textContent=aiRows.length?`讀到 ${aiRows.length} 筆，請核對後套用。`:'圖上沒有讀到樣品數據，換一張清楚一點的照片再試。';
-  }catch(e){$('#aiMsg').textContent='辨識失敗：'+(e?.message||e)}
-  finally{aiRunning=false;$('#aiGo').disabled=!aiReady()||!aiFiles.length}
-};
-function targetFor(row){
-  const code=row.code!=null?String(row.code).trim():null;
-  const slot=code&&SLOTS.find(s=>s.code===code);
-  if(slot)return {key:'n'+slot.no,label:`(${slot.no}) ${slot.name}`};
-  if(code&&STD[code])return {key:'new:'+code,label:`其他：${STD[code].name}`};
-  return null;
-}
-function showAiRows(){
-  if(!aiRows.length){$('#aiResult').innerHTML='';return}
-  const f=v=>v==null?'':esc(v);
-  $('#aiResult').innerHTML=`<div class="tbl"><table><thead><tr><th>套用</th><th>圖上名稱</th><th>對應欄位</th><th>品管編號</th><th>製造日期</th><th>M</th><th>CP</th><th>F</th><th>Ash</th><th>Ca</th><th>Fi</th></tr></thead><tbody>${
-    aiRows.map((r,i)=>{const t=targetFor(r);return `<tr><td><input type="checkbox" data-ai="${i}" ${t?'checked':'disabled'} aria-label="套用第${i+1}筆"></td><td>${f(r.label)}</td><td>${t?esc(t.label):'<span class="pill bad">對不到代號</span>'}</td><td>${f(r.qc)}</td><td>${f(r.mfg)}</td><td class="n">${f(r.M)}</td><td class="n">${f(r.CP)}</td><td class="n">${f(r.F)}</td><td class="n">${f(r.Ash)}</td><td class="n">${f(r.Ca)}</td><td class="n">${f(r.Fi)}</td></tr>`}).join('')
-  }</tbody></table></div><div class="ai-row"><button class="primary" id="aiApply">套用勾選的資料</button><span class="status">只會覆寫有讀到數值的欄位</span></div>`;
-  $('#aiApply').onclick=applyAi;
-}
-function applyAi(){
-  let n=0;
-  document.querySelectorAll('[data-ai]:checked').forEach(cb=>{
-    const r=aiRows[+cb.dataset.ai],t=targetFor(r);if(!t)return;
-    let e;
-    if(t.key.startsWith('new:')){e={id:'x'+Date.now().toString(36)+n,code:t.key.slice(4)};cur.extras.push(e)}else e=entry(t.key);
-    e.ns=false;
-    for(const k of ['M','CP','F','Ca','Fi']){const v=num(r[k]);if(v!=null)e[k]=v}
-    if(r.qc)e.qc=String(r.qc);if(r.mfg)e.mfg=String(r.mfg);n++;
-  });
-  dirty=true;saveDraft();renderAll();toast(`已填入 ${n} 筆，請檢查紅框欄位`);
-}
 
 // ---------- Per-page Gemini API key (never persisted or sent to Apps Script) ----------
-let browserApiKey='',aiRunning=false,keyTesting=false;
+let browserApiKey='',keyTesting=false;
 const geminiRequests=new Set();
 const aiReady=()=>!!browserApiKey||aiOn;
 // Models are discovered for this key instead of assuming a fixed model name.
@@ -1035,8 +966,6 @@ function updateAiSettings(){
   $('#geminiKeyStatus').textContent=browserApiKey?'本次金鑰已套用（尚未驗證）；重新整理或關閉頁面後清除。':aiOn?'使用 Apps Script 後端金鑰。也可填入本次使用的金鑰。':'尚未設定金鑰；請在上方輸入 Gemini API Key 並按「套用金鑰」。';
   $('#geminiKeyClear').disabled=!browserApiKey&&!$('#geminiKey').value;
   updateGeminiButtons();
-  $('#aiFile').disabled=false;
-  $('#aiGo').disabled=aiRunning||!aiReady()||!aiFiles.length;
   updatePhysicalService();
 }
 function stopGeminiRequests(){for(const controller of geminiRequests)controller.abort();geminiRequests.clear();updateGeminiCancel()}
@@ -1056,11 +985,10 @@ function waitGeminiRetry(ms,signal){return new Promise((resolve,reject)=>{
   const timer=setTimeout(()=>{signal?.removeEventListener('abort',abort);resolve()},ms);
   if(signal?.aborted){abort();return}signal?.addEventListener('abort',abort,{once:true});
 })}
-function updateGeminiCancel(){for(const id of ['#physicalCancel','#aiCancel'])$(id).disabled=!geminiRequests.size}
+function updateGeminiCancel(){for(const id of ['#physicalCancel'])$(id).disabled=!geminiRequests.size}
 function geminiRetryNotice(message){
   $('#geminiKeyStatus').textContent=message;
   if(typeof physicalRunning!=='undefined'&&physicalRunning)$('#physicalMsg').textContent=message;
-  if(aiRunning)$('#aiMsg').textContent=message;
 }
 async function fetchGeminiWithRetry(url,options){
   for(let attempt=0;attempt<3;attempt++){
@@ -1078,7 +1006,6 @@ async function fetchGeminiWithRetry(url,options){
   }
 }
 $('#physicalCancel').onclick=stopGeminiRequests;
-$('#aiCancel').onclick=stopGeminiRequests;
 
 function geminiHttpError(status){
   return Error(({400:'金鑰無效或請求格式不符，請核對 Gemini API Key 與模型設定',401:'金鑰驗證失敗；新建立的金鑰請稍候再試',403:'金鑰沒有使用權限，請檢查 API 與網站來源限制',404:'此模型目前不可用，請按「重新讀取模型」再從下拉選單選擇',429:'已達 API 額度或速率限制，請稍後再試或檢查 Google AI Studio 額度',503:'Gemini 模型暫時忙碌（HTTP 503）。可稍後再試，或在上方改選另一個模型；圖片已保留，無須重新上傳'}[status])||`Gemini 服務暫時無法使用（HTTP ${status}），請稍後再試`);
