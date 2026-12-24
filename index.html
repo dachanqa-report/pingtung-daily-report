@@ -160,6 +160,17 @@ details.raw summary{cursor:pointer;color:var(--accent)}
       <button id="delBtn" style="color:var(--bad);border-color:var(--bad)">刪除</button>
       <span class="status" id="delMsg"></span>
     </div>
+    <div style="margin-top:12px" id="batchDeletePanel">
+      <b>批次刪除日報</b>
+      <div class="ai-row"><label for="deleteMonth">選擇月份 <input type="month" id="deleteMonth"></label><button id="selectDeleteMonth">全選本月</button><button id="clearDeleteSelection">清除勾選</button></div>
+      <div id="deleteDates" class="ai-row" style="margin:8px 0;max-height:200px;overflow:auto" aria-label="勾選要刪除的日報日期"></div>
+      <button id="deleteSelected" style="color:var(--bad);border-color:var(--bad)">刪除勾選日期</button>
+      <div id="deleteReview" hidden style="margin-top:8px">
+        <p id="deleteReviewText" class="status"></p>
+        <button id="confirmDeleteSelected" style="color:var(--bad);border-color:var(--bad)">確認刪除以上日報</button><button id="cancelDeleteSelected">取消</button>
+      </div>
+      <p id="batchDeleteMsg" class="status" role="status" aria-live="polite"></p>
+    </div>
     <p class="status" style="margin:6px 0 0">刪除後，該日資料會從「日報資料」「明細」和該月 data 分頁一併移除。資料有錯時，可先刪除再上傳正確的日報（或勾選「以檔案內容覆蓋」），儲存後會重新合併到 data 分頁。</p>
   </div>
 
@@ -388,19 +399,22 @@ function refreshSummary(){
   $('#idxMonN').textContent=n?`${ok}/${n} 項`:'';
   $('#save').textContent=dirty?'儲存本日 •':'儲存本日';
 }
+let deletingReports=false;
 function renderDates(){
   const list=Object.keys(days).sort().reverse().slice(0,40);
   $('#dates').innerHTML=list.length?list.map(d=>`<button class="chipbtn${d===curDate?' on':''}" data-date="${d}">${d.slice(5).replace('-','/')}</button>`).join(''):'<span class="status">還沒有儲存的日報。填好後按「儲存本日」。</span>';
   const ds=$('#delDate');if(ds){const keep=ds.value;const all=Object.keys(days).sort().reverse();
     ds.innerHTML=all.length?all.map(d=>`<option value="${d}">${rocDate(d)}</option>`).join(''):'<option value="">（沒有已儲存的日報）</option>';
-    ds.value=all.includes(keep)?keep:(all.includes(curDate)?curDate:(all[0]||''));$('#delBtn').disabled=!all.length}
+    ds.value=all.includes(keep)?keep:(all.includes(curDate)?curDate:(all[0]||''));$('#delBtn').disabled=deletingReports||!all.length}
+  renderDeleteDates();
 }
 // 刪除某天日報（按兩次確認）
 $('#delBtn').onclick=async()=>{
+  if(deletingReports||savingDay)return;
   const btn=$('#delBtn'),d=$('#delDate').value;if(!d)return;
   if(btn.dataset.arm!==d){btn.dataset.arm=d;btn.textContent=`確定刪除 ${d.slice(5).replace('-','/')}？再按一次`;clearTimeout(btn._t);
     btn._t=setTimeout(()=>{delete btn.dataset.arm;btn.textContent='刪除'},6000);return}
-  clearTimeout(btn._t);delete btn.dataset.arm;btn.disabled=true;btn.textContent='刪除中…';
+  clearTimeout(btn._t);delete btn.dataset.arm;deletingReports=true;btn.disabled=true;btn.textContent='刪除中…';
   try{
     const map={...days};delete map[d];
     if(BACKEND)await gs('deleteDay',d,dataPayload(d.slice(0,7),map));
@@ -410,7 +424,59 @@ $('#delBtn').onclick=async()=>{
     if(BACKEND)$('#store').textContent=`Google 試算表 · ${Object.keys(days).length} 天`;
     $('#delMsg').textContent=`已刪除 ${rocDate(d)} 日報`;toast(`已刪除 ${d.slice(5).replace('-','/')} 日報，data 分頁已更新`);
   }catch(e){toast('刪除失敗：'+(e?.message||e))}
-  finally{btn.disabled=false;btn.textContent='刪除';refreshSummary();renderDates()}
+  finally{deletingReports=false;btn.disabled=false;btn.textContent='刪除';refreshSummary();renderDates()}
+};
+
+// 批次刪除：先選日期，再核對明確清單，不會因月份切換自動執行。
+let deleteSelection=new Set(),deletePlan=[];
+function resetDeleteReview(){deletePlan=[];$('#deleteReview').hidden=true}
+function renderDeleteDates(){
+  const month=$('#deleteMonth');if(!month.value)month.value=curDate.slice(0,7);
+  deleteSelection=new Set([...deleteSelection].filter(d=>days[d]&&d.startsWith(month.value+'-')));
+  const dates=Object.keys(days).filter(d=>d.startsWith(month.value+'-')).sort();
+  $('#deleteDates').innerHTML=dates.length?dates.map(d=>`<label class="chk"><input type="checkbox" data-delete-date="${d}" ${deleteSelection.has(d)?'checked':''} ${deletingReports?'disabled':''}> ${rocDate(d)}</label>`).join(''):'<span class="status">此月沒有已儲存的日報</span>';
+  $('#deleteSelected').textContent=`刪除勾選日期（${deleteSelection.size} 筆）`;
+  $('#deleteSelected').disabled=deletingReports||!deleteSelection.size;
+  for(const id of ['deleteMonth','selectDeleteMonth','clearDeleteSelection','confirmDeleteSelected','cancelDeleteSelected'])$('#'+id).disabled=deletingReports;
+}
+$('#deleteMonth').onchange=()=>{deleteSelection.clear();resetDeleteReview();renderDeleteDates()};
+$('#deleteDates').addEventListener('change',e=>{const d=e.target.dataset.deleteDate;if(!d||deletingReports)return;if(e.target.checked)deleteSelection.add(d);else deleteSelection.delete(d);resetDeleteReview();renderDeleteDates()});
+$('#selectDeleteMonth').onclick=()=>{if(deletingReports)return;deleteSelection=new Set(Object.keys(days).filter(d=>d.startsWith($('#deleteMonth').value+'-')));resetDeleteReview();renderDeleteDates()};
+$('#clearDeleteSelection').onclick=()=>{if(deletingReports)return;deleteSelection.clear();resetDeleteReview();renderDeleteDates()};
+$('#deleteSelected').onclick=()=>{
+  if(deletingReports||savingDay)return;
+  deletePlan=[...deleteSelection].filter(d=>days[d]).sort();if(!deletePlan.length)return;
+  $('#deleteReviewText').textContent=`將刪除 ${deletePlan.length} 筆日報：${deletePlan.join('、')}。日報資料、明細、對應月 data 與本機草稿將移除；請確認已備份需要保留的資料。`;
+  $('#deleteReview').hidden=false;
+};
+$('#cancelDeleteSelected').onclick=resetDeleteReview;
+$('#confirmDeleteSelected').onclick=async()=>{
+  if(deletingReports||savingDay||!deletePlan.length)return;
+  const targets=deletePlan.slice(),removed=[],months=new Set();resetDeleteReview();deletingReports=true;
+  $('#save').disabled=true;$('#saveData').disabled=true;$('#delBtn').disabled=true;renderDeleteDates();
+  const msg=$('#batchDeleteMsg');
+  try{
+    // 使用最新雲端清單重建月資料，保留未勾選的日期。
+    if(BACKEND){const list=await gs('listDays');if(!Array.isArray(list))throw Error('無法讀取既有日報');const latest={};for(const json of list){const d=JSON.parse(json);if(!d||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!d.entries)throw Error('既有日報格式異常');latest[d.date]=d}days=latest}
+    for(const date of targets){
+      msg.textContent=`刪除中：${date}（${removed.length+1}/${targets.length}）`;
+      const map={...days};delete map[date];const month=date.slice(0,7);
+      if(BACKEND)await gs('deleteDay',date,dataPayload(month,map));
+      days=map;removed.push(date);months.add(month);clearDraft(date);deleteSelection.delete(date);
+      if(curDate===date){cur=blankDay(date);dirty=false;renderAll()}
+    }
+    if(BACKEND)for(const month of months)await gs('saveData',dataPayload(month,days));
+    else localStorage.setItem(LS+':all',JSON.stringify(days));
+    msg.textContent=`已刪除 ${removed.length} 筆日報，對應月份 data 已更新。`;
+  }catch(e){
+    msg.textContent=`已確認刪除 ${removed.length}/${targets.length} 筆；作業未完成：${e?.message||e}。請重新整理確認剩餘日期後再操作。`;
+    // 回讀確認伺服器實際結果，不自動重送刪除。
+    if(BACKEND)await loadDays(false,true);
+  }finally{
+    deletingReports=false;$('#save').disabled=false;$('#saveData').disabled=false;
+    if(BACKEND)$('#store').textContent=`Google 試算表 · ${Object.keys(days).length} 天`;
+    refreshSummary();renderDates();
+  }
 };
 
 // ---------- input handling ----------
@@ -462,7 +528,7 @@ function loadDate(date){
 }
 let savingDay=false;
 async function saveCurrentDay(toData=false){
-  if(savingDay)return;
+  if(savingDay||deletingReports)return;
   syncManufacturingDate(cur,curDate);
   const date=curDate,original=JSON.stringify(cur),body=JSON.parse(original);
   body.date=date;body.updated=new Date().toISOString();
@@ -1452,9 +1518,11 @@ async function applyReport(){
   finally{btn.disabled=false;btn.textContent='匯入'}
 }
 // ---------- boot (Google Apps Script) ----------
-async function loadDays(first){
+async function loadDays(first,allowDeleting=false){
+  if(deletingReports&&!allowDeleting)return;
   try{
     const list=await gs('listDays');
+    if(deletingReports&&!allowDeleting)return;
     days={};for(const d of list){try{const v=JSON.parse(d);if(v&&v.date)days[v.date]=v}catch(e){}}
     $('#store').textContent=`Google 試算表 · ${Object.keys(days).length} 天`;
     if(first&&!days[curDate]&&!dirty){const last=Object.keys(days).sort().pop();if(last){loadDate(last);return}}

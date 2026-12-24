@@ -1,0 +1,17 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const js=fs.readFileSync(__dirname+'/index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1];new vm.Script(js);
+const nodes=new Map(),calls=[];function $(s){if(!nodes.has(s))nodes.set(s,{value:'',hidden:true,disabled:false,textContent:'',innerHTML:'',addEventListener(){}});return nodes.get(s)}
+const ctx=vm.createContext({$,Set,console,localStorage:{setItem(){}}});
+const code=js.slice(js.indexOf('// 批次刪除：'),js.indexOf('// ---------- input handling'));
+vm.runInContext(`let deletingReports=false,savingDay=false,curDate='2026-12-28',cur={},dirty=false;const BACKEND=true;let days={};function rocDate(d){return d};function dataPayload(m,d){return JSON.stringify({month:m,dates:Object.keys(d)})};function clearDraft(){};function blankDay(date){return {date}};function renderAll(){};function refreshSummary(){};function renderDates(){renderDeleteDates()};function loadDays(){};`+code,ctx);
+const run=s=>vm.runInContext(s,ctx);let remote={},fail='';
+ctx.gs=async(fn,...args)=>{calls.push({fn,args});if(fn===fail)throw Error('模擬失敗');if(fn==='listDays')return Object.values(remote).map(JSON.stringify);if(fn==='deleteDay')delete remote[args[0]];return 'ok'};
+function reset(){remote=Object.fromEntries(['2026-12-02','2026-12-03','2026-12-28','2026-11-16'].map(date=>[date,{date,entries:{}}]));ctx.fixture=remote;run('days=structuredClone(fixture)');calls.length=0;$('#deleteMonth').value='2026-12';run('deleteSelection.clear();resetDeleteReview();renderDeleteDates()')}
+ctx.structuredClone=structuredClone;
+(async()=>{
+ reset();$('#selectDeleteMonth').onclick();assert.equal(run('deleteSelection.size'),3);assert.equal(calls.length,0);$('#deleteSelected').onclick();assert.match($('#deleteReviewText').textContent,/2026-12-02、2026-12-03、2026-12-28/);assert.equal(calls.length,0);$('#cancelDeleteSelected').onclick();await $('#confirmDeleteSelected').onclick();assert.equal(calls.length,0);console.log('PASS select/review/cancel never deletes; all-month excludes other months');
+ $('#selectDeleteMonth').onclick();$('#deleteSelected').onclick();await $('#confirmDeleteSelected').onclick();assert.deepEqual(Object.keys(remote),['2026-11-16']);assert.equal(calls.filter(c=>c.fn==='deleteDay').length,3);const monthly=JSON.parse(calls.at(-1).args[0]);assert.deepEqual(monthly.dates,['2026-11-16']);assert.equal(run('cur.date'),'2026-12-28');console.log('PASS confirmed month deletes only selected days and updates data');
+ reset();run("deleteSelection.add('2026-12-03')");$('#deleteSelected').onclick();await $('#confirmDeleteSelected').onclick();assert.ok(remote['2026-12-02']);assert.ok(!remote['2026-12-03']);assert.ok(remote['2026-12-28']);console.log('PASS chosen subset preserves other dates');
+ reset();$('#selectDeleteMonth').onclick();$('#deleteSelected').onclick();fail='listDays';await $('#confirmDeleteSelected').onclick();assert.equal(calls.filter(c=>c.fn==='deleteDay').length,0);assert.equal(run('deletingReports'),false);assert.match($('#batchDeleteMsg').textContent,/未完成/);console.log('PASS read failure stops deletions and unlocks controls');
+ fail='';reset();$('#selectDeleteMonth').onclick();$('#deleteSelected').onclick();$('#deleteMonth').value='2026-11';$('#deleteMonth').onchange();await $('#confirmDeleteSelected').onclick();assert.equal(calls.length,0);console.log('PASS month change cancels stale confirmation');
+})().catch(e=>{console.error(e);process.exitCode=1});
