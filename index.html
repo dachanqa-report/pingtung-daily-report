@@ -329,7 +329,7 @@ function cardHTML(key){
     ${s.note?`<div class="status">${esc(s.note)}</div>`:''}
     <div class="nsrow"><label class="chk"><input type="checkbox" data-ns ${e.ns?'checked':''}> NO SAMPLE</label><select data-nswhy ${e.ns?'':'hidden'} aria-label="NO SAMPLE 原因">${nsOpts}</select></div>
     <div class="meta">
-      <label>製造日期<input id="${key}-mfg" data-m="mfg" value="${esc(e.mfg??'')}" placeholder="11.03"></label>
+      <label>製造日期<input id="${key}-mfg" data-m="mfg" readonly value="${esc(e.mfg??'')}" placeholder="11.03"></label>
       <label>品管編號<input id="${key}-qc" data-m="qc" value="${esc(e.qc??'')}" placeholder="C302581"></label>
       <label>項目<input id="${key}-item" data-m="item" value="${esc(e.item??'')}" placeholder="112桶"></label>
       <label class="chk" style="align-self:end"><input type="checkbox" data-extra ${e.extra?'checked':''}> 外加</label>
@@ -338,7 +338,14 @@ function cardHTML(key){
     <div class="cum" data-cum></div>
   </article>`;
 }
+function syncManufacturingDate(day,date){
+  const mfg=`${+date.slice(5,7)}.${date.slice(8,10)}`;
+  day.entries??={};day.extras??=[];
+  for(const slot of SLOTS)(day.entries['n'+slot.no]??={}).mfg=mfg;
+  for(const e of day.extras)e.mfg=mfg;
+}
 function renderAll(){
+  syncManufacturingDate(cur,curDate);
   const groups={};for(const s of SLOTS)(groups[s.cat]??=[]).push(s);
   $('#groups').innerHTML=Object.entries(groups).map(([cat,list])=>`<h2>${esc(cat)} <small>${list.length} 項</small></h2><div class="grid">${list.map(s=>cardHTML('n'+s.no)).join('')}</div>`).join('');
   $('#extras').innerHTML=cur.extras.map(x=>cardHTML(x.id)).join('')||'<p class="status">今天沒有其他品項。</p>';
@@ -456,6 +463,7 @@ function loadDate(date){
 let savingDay=false;
 async function saveCurrentDay(toData=false){
   if(savingDay)return;
+  syncManufacturingDate(cur,curDate);
   const date=curDate,original=JSON.stringify(cur),body=JSON.parse(original);
   body.date=date;body.updated=new Date().toISOString();
   const status=$('#dataSaveStatus'),btn=$('#saveData');
@@ -741,12 +749,27 @@ function buildDataSheet(X,ms){
   return meanRow;
 }
 async function buildWorkbook(buf){
+  syncManufacturingDate(cur,curDate);
   const zip=await JSZip.loadAsync(buf),P=new DOMParser(),S=new XMLSerializer();
   const files={main:'xl/worksheets/sheet1.xml',data:'xl/worksheets/sheet2.xml',std:'xl/worksheets/sheet3.xml',styles:'xl/styles.xml'};
   const doc={};for(const [k,f] of Object.entries(files))doc[k]=P.parseFromString(await zip.file(f).async('string'),'application/xml');
   const main=new XSheet(doc.main),data=new XSheet(doc.data),stdS=new XSheet(doc.std),sx=doc.styles;
   // 紅框：複製原儲存格樣式，只把四邊框線換成紅色粗線
-  const cellXfs=xone(sx,'cellXfs'),borders=xone(sx,'borders'),red={};
+  const cellXfs=xone(sx,'cellXfs'),borders=xone(sx,'borders'),fonts=xone(sx,'fonts'),red={},clean={};
+  // 舊範本條件格式依舊標準判斷，改由與網頁相同的 judge 結果直接標示。
+  for(const d of [doc.main,doc.data])for(const cf of [...d.getElementsByTagNameNS(XNS_MAIN,'conditionalFormatting')])cf.parentNode.removeChild(cf);
+  const fontStyle=(xf,rgb)=>{
+    const fs=xkids(fonts,'font'),f=fs[+(xf.getAttribute('fontId')||0)].cloneNode(true);
+    for(const color of xkids(f,'color'))f.removeChild(color);
+    const color=sx.createElementNS(XNS_MAIN,'color');color.setAttribute('rgb',rgb);f.appendChild(color);
+    fonts.appendChild(f);fonts.setAttribute('count',fs.length+1);xf.setAttribute('fontId',fs.length);xf.setAttribute('applyFont','1');
+  };
+  const cleanStyle=s=>{
+    if(clean[s]!=null)return clean[s];
+    const xfs=xkids(cellXfs,'xf'),xf=xfs[+s||0].cloneNode(true);
+    fontStyle(xf,'FF0000FF');xf.setAttribute('borderId','0');xf.setAttribute('applyBorder','1');
+    cellXfs.appendChild(xf);cellXfs.setAttribute('count',xfs.length+1);return clean[s]=String(xfs.length);
+  };
   const ORDER=['start','left','end','right','top','bottom','diagonal','vertical','horizontal'];
   const redStyle=s=>{
     if(red[s]!=null)return red[s];
@@ -759,6 +782,7 @@ async function buildWorkbook(buf){
       if(old)b.replaceChild(ne,old);else b.insertBefore(ne,xkids(b).find(k=>ORDER.indexOf(k.localName)>ORDER.indexOf(side))||null);
     }
     borders.appendChild(b);borders.setAttribute('count',bs.length+1);
+    fontStyle(xf,'FFFF0000');
     xf.setAttribute('borderId',bs.length);xf.setAttribute('applyBorder','1');
     cellXfs.appendChild(xf);cellXfs.setAttribute('count',xfs.length+1);
     return red[s]=String(xfs.length);
@@ -772,6 +796,10 @@ async function buildWorkbook(buf){
   for(const row of xkids(main.sd,'row'))for(const c of xkids(row,'c')){const f=xkids(c,'f')[0];
     if(f&&/data!/.test(f.textContent))f.textContent=f.textContent.replace(/data!(\$?[A-Z]+\$?)(\d+)/g,(m,a,n)=>`data!${a}${rmap[n]??n}`)}
   // 屏東廠 分頁
+  const sampleRows=new Set([...SLOTS.map(s=>7+5*(s.no-1)),122,123,124,125]);
+  for(const row of xkids(main.sd,'row'))if(sampleRows.has(+row.getAttribute('r')))for(const c of xkids(row,'c')){
+    if(/^(H|J|L|N|P|Q|R|S|T)\d+$/.test(c.getAttribute('r')))c.setAttribute('s',cleanStyle(c.getAttribute('s')||'0'));
+  }
   for(const w of q10Cells(meanRow)){const c=main.set(w.a,w.v,w.f);if(w.bad)c.setAttribute('s',redStyle(c.getAttribute('s')||'0'))}
   // Sheet1：飼料成份製程管制標準表
   const sr=STDINFO.rows;
@@ -865,7 +893,7 @@ async function parseNir(file){
     const md=label.match(/(\d{1,2})\s*\/\s*(\d{1,2})/);
     const qcFromLabel=label.match(/\bC\d{5,}\b/i);
     return {label,target:matchLabel(label),qc:qcFromLabel?qcFromLabel[0].toUpperCase():(g(r,c.qc)?String(g(r,c.qc)).trim().toUpperCase():''),item,extra:/外加/.test(item),
-      mfg:md?`${md[1]}.${md[2].padStart(2,'0')}`:'',M:num(g(r,c.M)),CP:num(g(r,c.CP)),F:num(g(r,c.F)),Ash:num(g(r,c.Ash)),Ca:num(g(r,c.Ca)),Fi:num(g(r,c.Fi)),
+      mfg:`${+curDate.slice(5,7)}.${curDate.slice(8,10)}`,M:num(g(r,c.M)),CP:num(g(r,c.CP)),F:num(g(r,c.F)),Ash:num(g(r,c.Ash)),Ca:num(g(r,c.Ca)),Fi:num(g(r,c.Fi)),
       phys:phys.map(i=>num(r[i])),bd:num(g(r,c.bd))};
   });
 }

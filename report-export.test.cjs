@@ -1,0 +1,13 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync(__dirname+'/index.html','utf8'),js=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const sync=js.slice(js.indexOf('function syncManufacturingDate'),js.indexOf('function renderAll'));
+const ctx=vm.createContext({});vm.runInContext('const SLOTS=[{no:1},{no:14}];'+sync,ctx);
+ctx.day={entries:{n14:{mfg:'12.23',CP:14.3,F:6.21}},extras:[{mfg:'12.24',code:'11072'}]};
+vm.runInContext("syncManufacturingDate(day,'2026-12-28')",ctx);
+assert.equal(ctx.day.entries.n1.mfg,'12.28');assert.equal(ctx.day.entries.n14.mfg,'12.28');assert.equal(ctx.day.extras[0].mfg,'12.28');assert.equal(ctx.day.entries.n14.CP,14.3);assert.equal(ctx.day.entries.n14.F,6.21);
+console.log('PASS: all fixed and extra products follow report date; analysis preserved');
+const helpers=js.slice(js.indexOf('const r_='),js.indexOf('function mean('));
+vm.runInContext("const STD={'109P2':{CP:[13.7,14],F:[5.1,6.3]}};"+helpers,ctx);
+assert.equal(vm.runInContext("judge(14.3,chemStd('109P2','CP'),1)",ctx),false);
+assert.equal(vm.runInContext("judge(6.21,chemStd('109P2','F'),1)",ctx),true);
+console.log('PASS: CP 14.3 fails and F 6.21 passes the same rounded rules');
