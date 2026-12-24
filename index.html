@@ -694,7 +694,7 @@ class XSheet{
 }
 function moveRow(row,nr){row.setAttribute('r',nr);for(const c of xkids(row,'c'))c.setAttribute('r',c.getAttribute('r').replace(/\d+$/,nr))}
 // data 分頁：每個品項依本月樣品數展開列數，回傳每個品項新的「累計平均值」列號
-function buildDataSheet(X,ms){
+function buildDataSheet(X,ms,styleSample=()=>{}){
   const marks={};
   for(const [no,b] of Object.entries(DATA_LAYOUT.slots)){marks[b.first]={no:+no,kind:'slot'};marks[b.second]={skip:1}}
   marks[DATA_LAYOUT.other.first]={kind:'other'};marks[DATA_LAYOUT.other.second]={skip:1};
@@ -729,13 +729,16 @@ function buildDataSheet(X,ms){
   // 填樣品
   const [y,m]=curDate.split('-');X.set('A2',`(${+y-1911}年${m}月)`);
   for(const mk of Object.values(marks)){if(!mk.kind)continue;
-    mk.made.forEach((row,i)=>{const rn=+row.getAttribute('r');const e=mk.list[i];if(!e)return;
+    mk.made.forEach((row,i)=>{const rn=+row.getAttribute('r');
+      // 每列（含空白預留列）先清除範本繼承的不合格字色與框線。
+      for(const c of xkids(row,'c'))if(/^(H|J|L|N|P|Q|R|S|T)\d+$/.test(c.getAttribute('r')))styleSample(c,false);
+      const e=mk.list[i];if(!e)return;
       if(mk.kind==='slot'){const s=SLOTS.find(x=>x.no===mk.no);
         X.set('C'+rn,e.mfg||null);X.set('D'+rn,e.qc||null);X.set('F'+rn,itemTxt(e)||null);
-        for(const [col,v] of sampleCells(s,e,k=>k.startsWith('p.')?PHYS_COL[k.slice(2)]:CHEM_COL[k]))X.set(col+rn,v);
+        for(const [col,v,bad] of sampleCells(s,e,k=>k.startsWith('p.')?PHYS_COL[k.slice(2)]:CHEM_COL[k]))styleSample(X.set(col+rn,v),bad);
       }else{const s={code:e.code,phys:EXTRA_PHYS,ca:0,fi:0};
         X.set('B'+rn,shortName(e.code));X.set('C'+rn,e.mfg||null);X.set('D'+rn,e.qc||null);X.set('F'+rn,itemTxt(e)||null);
-        for(const [col,v] of sampleCells(s,e,k=>XCOL[k]||null))X.set(col+rn,v);
+        for(const [col,v,bad] of sampleCells(s,e,k=>XCOL[k]||null))styleSample(X.set(col+rn,v),bad);
         const n=stdNote(e.code);if(n)X.set('S'+rn,n);}
     });
   }
@@ -789,7 +792,10 @@ async function buildWorkbook(buf){
   };
   // data 分頁
   const ms=monthSamples();
-  const meanRow=buildDataSheet(data,ms);
+  const meanRow=buildDataSheet(data,ms,(cell,bad)=>{
+    const base=cleanStyle(cell.getAttribute('s')||'0');
+    cell.setAttribute('s',bad?redStyle(base):base);
+  });
   appendPhysicalAudit(data);
   // 屏東廠 裡指向 data 分頁的公式改到新列號
   const rmap={};for(const [no,b] of Object.entries(DATA_LAYOUT.slots)){rmap[b.mean]=meanRow[no];rmap[b.mean+1]=meanRow[no]+1}
