@@ -25,9 +25,9 @@ test('unmatched name remains unresolved',()=>assert.equal(P.resolveCode({label:'
 const elements=new Map();const el=s=>{if(!elements.has(s))elements.set(s,{value:'',checked:false,textContent:'',innerHTML:'',disabled:false,addEventListener(){},querySelectorAll(){return []}});return elements.get(s)};
 const c=vm.createContext({console,structuredClone,Date,Map,Set,URL,document:{querySelector:el,querySelectorAll(){return []}},window:{addEventListener(){}},localStorage:{setItem(){}},FileReader:function(){}});
 const fixture=process.argv[2]?JSON.parse(fs.readFileSync(process.argv[2],'utf8')):[['样品编号','M','CP','fat','品管編號','項目','粗細度','粗細度;含粉率','粗細度;堅牢度'],['肉后A 粒/散粒，12/18，C100001',11.68,20.1,8.94,'C000000','155桶',null,1.76,97.62]];
-let setup=`const $=s=>document.querySelector(s);const esc=s=>String(s??''); const num=v=>v==null||v===''?null:Number(v);const nz=s=>String(s??'').replace(/\\s+/g,'');\n`;
-setup+=`const STD={'11262':{name:'肉后A'},'11252':{name:'超肉后A'},'13041':{name:'種19'},'11052':{name:'超肉后'}};\n`;
-setup+=`const SLOTS=[{no:5,code:'11262',name:'肉后A',phys:[{k:'fines'},{k:'pdi'}]},{no:7,code:'11252',name:'超肉后A',phys:[{k:'fines'},{k:'pdi'}]},{no:4,code:'13041',name:'種19',phys:[{k:'s6'},{k:'s610'},{k:'s35'}]}]; const EXTRA_PHYS=[{k:'fines'},{k:'pdi'}];\n`;
+let setup=`const $=s=>document.querySelector(s);const esc=s=>String(s??''); const num=v=>v==null||v===''?null:Number(v);const nz=s=>String(s??'').normalize('NFKC').replace(/\\s+/g,'');\n`;
+setup+=`const STD={'11262':{name:'肉后A'},'11252':{name:'超肉后A'},'13041':{name:'種19'},'11052':{name:'超肉后'},'11032':{name:'肉前 (粒)'},'11033':{name:'肉前 (碎粒)'}};\n`;
+setup+=`const SLOTS=[{no:5,code:'11262',name:'肉后A',phys:[{k:'fines'},{k:'pdi'}]},{no:7,code:'11252',name:'超肉后A',phys:[{k:'fines'},{k:'pdi'}]},{no:10,code:'11033',name:'肉前碎',phys:[{k:'sA'},{k:'sB'}]},{no:4,code:'13041',name:'種19',phys:[{k:'s6'},{k:'s610'},{k:'s35'}]}]; const EXTRA_PHYS=[{k:'fines'},{k:'pdi'}];\n`;
 setup+=`let cur={entries:{n5:{qc:'C100003',M:11.68,CP:20.1,F:8.94,p:{fines:8,pdi:70},raw:{fines:{w0:100,wf:8}}}},extras:[]},curDate='2026-12-22',dirty=false,aiOn=false;\nfunction slotFor(k){return k.startsWith('x')?{phys:EXTRA_PHYS}:SLOTS.find(s=>'n'+s.no===k)};function entry(k){return cur.entries[k]??={}};function saveDraft(){};function renderAll(){};function toast(){};function shrink(){};function productList(){};function aiReady(){return aiOn};\n`;
 const importer=js.slice(js.indexOf('const nz='),js.indexOf('// ---------- AI recognition'));
 // nz already supplied above, remove its one declaration from extracted importer.
@@ -36,6 +36,9 @@ vm.runInContext(setup+core+importer.replace(/const nz=.*?;\n/,'')+ui,c);
 const run=s=>vm.runInContext(s,c);c.fixture=fixture;
 c.XLSX={read:()=>({SheetNames:['样本'],Sheets:{样本:{}}}),utils:{sheet_to_json:()=>fixture}};
 (async()=>{
+ for(const label of ['肉前 /散碎粒，12/23，C303001，田清廉','肉前／碎粒，12/23','肉前 (碎粒)，12/23','肉前碎，12/23']){c.sampleLabel=label;test('crumble alias maps to broiler slot: '+label,()=>assert.equal(run('matchLabel(sampleLabel)'),'n10'))}
+ test('pellet stays separate',()=>assert.equal(run("matchLabel('肉前 /散粒，12/23')"),'new:11032'));
+ test('crumble values map to sieves, not fines/durability',()=>assert.equal(JSON.stringify(run("mapPhys('n10',{phys:[null,7.87,6.53]})")),JSON.stringify({sA:7.87,sB:6.53})));
  const rows=await run('parseNir({arrayBuffer:async()=>new ArrayBuffer(0)})');
  test('all workbook sample rows parsed',()=>assert.equal(rows.length,fixture.length-1));
  test('QC ID extracted from sample label',()=>assert.equal(rows[0].qc,String(fixture[1][0]).match(/C\d{5,}/i)[0].toUpperCase()));

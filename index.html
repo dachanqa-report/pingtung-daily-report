@@ -841,7 +841,11 @@ TARGET_OPTS='<option value="">— 不套用 —</option><optgroup label="日報�
 }
 buildCands();
 function matchLabel(label){
-  const L=nz(label);const c=CANDS.find(c=>L.startsWith(c.n));if(!c)return '';
+  const L=nz(label);
+  // 先辨識肉前的碎粒型態，避免標準表「肉前(粒)」去括號後搶先匹配。
+  const product=L.split(/[，,]/)[0].replace(/[()/]/g,'');
+  if(/^肉前(?:散?碎粒|碎)$/.test(product))return 'n10';
+  const c=CANDS.find(c=>L.startsWith(c.n));if(!c)return '';
   if(c.key)return c.key;
   const slot=SLOTS.find(s=>s.code===c.code);return slot?'n'+slot.no:'new:'+c.code;
 }
